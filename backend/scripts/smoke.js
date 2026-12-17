@@ -1,5 +1,5 @@
 // End-to-end API check against a running server: npm run smoke
-// Creates a throwaway user. Run with AI_PROVIDER=mock to avoid spending real API credits.
+// Creates a throwaway user. Uses Pollinations.ai for image generation.
 import assert from 'node:assert/strict';
 
 const BASE = process.env.API_URL || 'http://localhost:4000/api';
@@ -15,7 +15,6 @@ async function api(path, { method = 'GET', json, form } = {}) {
 const step = (name) => console.log('ok -', name);
 
 const config = (await api('/config')).body;
-assert.equal(config.aiProvider, 'mock', 'Set AI_PROVIDER=mock before running the smoke test');
 
 assert.equal((await api('/assets')).status, 401);
 step('protected routes reject anonymous requests');

@@ -12,17 +12,21 @@ import { readFile } from '../services/storage.js';
 const router = Router();
 router.use(rateLimit({ windowMs: 60 * 1000, max: 20 }), requireAuth);
 
-router.post('/generate', async (req, res) => {
-  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-  const aspectRatio = req.body?.aspectRatio || '1:1';
-  if (!prompt || prompt.length > 1000) throw new HttpError(400, 'Prompt is required (max 1000 characters)');
-  if (!ASPECT_RATIOS.includes(aspectRatio)) throw new HttpError(400, 'Unsupported aspect ratio');
+router.post('/generate', async (req, res, next) => {
+  try {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const aspectRatio = req.body?.aspectRatio || '1:1';
+    if (!prompt || prompt.length > 1000) throw new HttpError(400, 'Prompt is required (max 1000 characters)');
+    if (!ASPECT_RATIOS.includes(aspectRatio)) throw new HttpError(400, 'Unsupported aspect ratio');
 
-  const { result, credits } = await withCredit(req.user._id, async () => {
-    const buffer = await ai.generate({ prompt, aspectRatio });
-    return createAsset({ owner: req.user._id, kind: 'generated', buffer, prompt });
-  });
-  res.status(201).json({ asset: toPublicAsset(result), credits });
+    const { result, credits } = await withCredit(req.user._id, async () => {
+      const buffer = await ai.generate({ prompt, aspectRatio });
+      return createAsset({ owner: req.user._id, kind: 'generated', buffer, prompt });
+    });
+    res.status(201).json({ asset: toPublicAsset(result), credits });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Edits accept either an uploaded file ("image") or the id of a saved asset ("assetId").
@@ -32,22 +36,26 @@ function editRoute(path, kind, operation) {
     // If the request is JSON (assetId path), skip multer and go straight to handler.
     if (req.is('application/json')) return next();
     uploadImage(req, res, next);
-  }, async (req, res) => {
-    let input;
-    let source;
-    if (req.file) {
-      input = (await normalizeImage(req.file.buffer)).buffer;
-    } else {
-      const assetId = req.body?.assetId;
-      if (!assetId) throw new HttpError(400, 'Provide an image file or an assetId');
-      source = await findOwnedAsset(assetId, req.user._id);
-      input = await readFile(source.storageKey);
+  }, async (req, res, next) => {
+    try {
+      let input;
+      let source;
+      if (req.file) {
+        input = (await normalizeImage(req.file.buffer)).buffer;
+      } else {
+        const assetId = req.body?.assetId;
+        if (!assetId) throw new HttpError(400, 'Provide an image file or an assetId');
+        source = await findOwnedAsset(assetId, req.user._id);
+        input = await readFile(source.storageKey);
+      }
+      const { result, credits } = await withCredit(req.user._id, async () => {
+        const buffer = await ai[operation](input);
+        return createAsset({ owner: req.user._id, kind, buffer, prompt: source?.prompt, sourceAsset: source?._id });
+      });
+      res.status(201).json({ asset: toPublicAsset(result), credits });
+    } catch (err) {
+      next(err);
     }
-    const { result, credits } = await withCredit(req.user._id, async () => {
-      const buffer = await ai[operation](input);
-      return createAsset({ owner: req.user._id, kind, buffer, prompt: source?.prompt, sourceAsset: source?._id });
-    });
-    res.status(201).json({ asset: toPublicAsset(result), credits });
   });
 }
 

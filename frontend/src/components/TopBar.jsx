@@ -22,7 +22,7 @@ export default function TopBar({ route, config }) {
         <a href="#/studio" aria-current={route === 'studio' ? 'page' : undefined}>Studio</a>
         <a href="#/gallery" aria-current={route === 'gallery' ? 'page' : undefined}>Gallery</a>
       </nav>
-      {config.aiProvider === 'mock' && <span className="badge">Demo mode: AI results are placeholders</span>}
+
       <div className="spacer" />
       {error && <span className="error">{error}</span>}
       <span className="credits" data-testid="credits">{user.credits} credits</span>

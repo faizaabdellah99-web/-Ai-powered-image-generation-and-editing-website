@@ -1,8 +1,6 @@
-// Every provider implements: generate({prompt, aspectRatio}), removeBackground(buffer), upscale(buffer).
-// Each resolves to an image Buffer or throws. Add new providers here.
-import { config } from '../../config.js';
-import * as mock from './mock.js';
-import * as stability from './stability.js';
+// AI provider: Pollinations.ai for text-to-image (free, no key needed),
+// Poof API for background removal (requires POOF_API_KEY), sharp for upscaling.
+import * as pollinations from './pollinations.js';
 
-export const ai = config.aiProvider === 'stability' ? stability : mock;
+export const ai = pollinations;
 export const ASPECT_RATIOS = ['1:1', '16:9', '9:16', '2:3', '3:2', '4:5'];

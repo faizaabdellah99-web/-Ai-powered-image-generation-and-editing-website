@@ -6,7 +6,7 @@ try {
   assertConfig();
   await connectDb();
   createApp().listen(config.port, () => {
-    console.log(`API on http://localhost:${config.port} (AI provider: ${config.aiProvider})`);
+    console.log(`API on http://localhost:${config.port} (AI: Pollinations.ai)`);
   });
 } catch (err) {
   console.error('Startup failed:', err.message);
