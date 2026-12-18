@@ -47,6 +47,12 @@ export async function generate({ prompt, aspectRatio }) {
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     console.error('Pollinations error', res.status, body);
+    if (res.status === 429) {
+      throw new HttpError(429, 'The image service is busy — please wait a moment and try again. No credit was used.');
+    }
+    if (res.status >= 500) {
+      throw new HttpError(502, `The image service is temporarily unavailable (${res.status}). No credit was used.`);
+    }
     throw new HttpError(502, `Image generation failed (${res.status}). No credit was used.`);
   }
 

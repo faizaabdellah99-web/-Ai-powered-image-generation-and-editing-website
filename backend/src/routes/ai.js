@@ -12,7 +12,20 @@ import { readFile } from '../services/storage.js';
 const router = Router();
 router.use(rateLimit({ windowMs: 60 * 1000, max: 20 }), requireAuth);
 
-router.post('/generate', async (req, res, next) => {
+// Hard socket timeout for AI routes — ensures the socket is closed and a JSON
+// error is sent even if an upstream service hangs and our AbortController fails.
+const AI_SOCKET_TIMEOUT_MS = 30_000;
+
+function withSocketTimeout(req, res, next) {
+  res.setTimeout(AI_SOCKET_TIMEOUT_MS, () => {
+    if (!res.headersSent) {
+      res.status(504).json({ error: 'Request timed out — please try again. No credit was used.' });
+    }
+  });
+  next();
+}
+
+router.post('/generate', withSocketTimeout, async (req, res, next) => {
   try {
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     const aspectRatio = req.body?.aspectRatio || '1:1';
@@ -21,10 +34,16 @@ router.post('/generate', async (req, res, next) => {
 
     const { result, credits } = await withCredit(req.user._id, async () => {
       const buffer = await ai.generate({ prompt, aspectRatio });
-      return createAsset({ owner: req.user._id, kind: 'generated', buffer, prompt });
+      const asset = await createAsset({ owner: req.user._id, kind: 'generated', buffer, prompt });
+      // Release the large image buffer from this closure immediately after saving.
+      buffer.fill(0);
+      return asset;
     });
+
+    if (res.headersSent) return; // socket timeout already responded
     res.status(201).json({ asset: toPublicAsset(result), credits });
   } catch (err) {
+    if (res.headersSent) return;
     next(err);
   }
 });
@@ -32,8 +51,7 @@ router.post('/generate', async (req, res, next) => {
 // Edits accept either an uploaded file ("image") or the id of a saved asset ("assetId").
 // assetId can arrive as multipart field OR as a JSON body (content-type: application/json).
 function editRoute(path, kind, operation) {
-  router.post(path, (req, res, next) => {
-    // If the request is JSON (assetId path), skip multer and go straight to handler.
+  router.post(path, withSocketTimeout, (req, res, next) => {
     if (req.is('application/json')) return next();
     uploadImage(req, res, next);
   }, async (req, res, next) => {
@@ -50,10 +68,14 @@ function editRoute(path, kind, operation) {
       }
       const { result, credits } = await withCredit(req.user._id, async () => {
         const buffer = await ai[operation](input);
-        return createAsset({ owner: req.user._id, kind, buffer, prompt: source?.prompt, sourceAsset: source?._id });
+        const asset = await createAsset({ owner: req.user._id, kind, buffer, prompt: source?.prompt, sourceAsset: source?._id });
+        buffer.fill(0);
+        return asset;
       });
+      if (res.headersSent) return;
       res.status(201).json({ asset: toPublicAsset(result), credits });
     } catch (err) {
+      if (res.headersSent) return;
       next(err);
     }
   });

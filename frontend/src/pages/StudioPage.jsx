@@ -79,8 +79,9 @@ export default function StudioPage({ active, request }) {
   }, [request]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function runAi(label, call, apply) {
+    // Clear any previous error/success message before each new attempt.
+    setMessage({ text: '', error: false });
     setBusy(label);
-    note('');
     try {
       const { asset, credits } = await call();
       setCredits(credits);
@@ -88,8 +89,12 @@ export default function StudioPage({ active, request }) {
       setLibraryVersion((v) => v + 1);
       note('Done. Saved to your library.');
     } catch (err) {
+      // Re-sync credits from error payload if the backend included them
+      // (e.g. 402 out-of-credits carries the real current balance).
+      if (typeof err.credits === 'number') setCredits(err.credits);
       fail(err);
     } finally {
+      // Always release the busy lock — no matter what happened.
       setBusy('');
     }
   }
