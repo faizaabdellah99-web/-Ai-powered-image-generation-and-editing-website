@@ -75,36 +75,109 @@ export async function generate({ prompt, aspectRatio }) {
 }
 
 // ─── Background removal ───────────────────────────────────────────────────────
+// Provider priority:
+//   1. Poof (poof.bg) — if POOF_API_KEY is set
+//   2. Local rembg sidecar — if REMBG_URL is set (e.g. http://localhost:7000)
+//   3. Clear 501 explaining what to configure — no silent fallback, no credit charge
 
 export async function removeBackground(buffer) {
-  if (!config.poofApiKey) {
-    throw new HttpError(501,
-      'Background removal requires a POOF_API_KEY. Add it to your .env file and restart the server.'
-    );
-  }
+  if (config.poofApiKey) return removeBackgroundPoof(buffer);
+  if (config.rembgUrl)   return removeBackgroundRembg(buffer);
+  throw new HttpError(
+    501,
+    'Background removal is not configured. ' +
+    'Add POOF_API_KEY (get one at https://poof.bg) ' +
+    'or set REMBG_URL to a running rembg sidecar (see .env.example). ' +
+    'No credit was used.',
+  );
+}
 
+async function removeBackgroundPoof(buffer) {
+  // Poof REST API — POST multipart/form-data to /v1/image/background/remove
+  // Docs: https://poof.bg/docs  Auth: X-API-Key header
   const form = new FormData();
-  form.set('image_file', new Blob([buffer], { type: 'image/png' }), 'image.png');
-  form.set('size', 'auto');
+  form.set('image', new Blob([buffer], { type: 'image/png' }), 'image.png');
+  form.set('format', 'png');   // transparent PNG output
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 55_000);
 
   let res;
   try {
-    res = await fetch('https://api.poof.im/v1.0/removebg', {
+    res = await fetch('https://api.poof.bg/v1/image/background/remove', {
       method: 'POST',
-      headers: { 'X-Api-Key': config.poofApiKey },
+      headers: { 'X-API-Key': config.poofApiKey },
       body: form,
-      signal: AbortSignal.timeout(60_000),
+      signal: controller.signal,
     });
-  } catch {
-    throw new HttpError(502, 'Could not reach the background removal service. No credit was used.');
+  } catch (err) {
+    clearTimeout(timer);
+    const isTimeout = err.name === 'AbortError' || err.name === 'TimeoutError';
+    console.error('Poof fetch error:', err.message);
+    throw new HttpError(
+      isTimeout ? 504 : 502,
+      isTimeout
+        ? 'Background removal timed out. Please try again. No credit was used.'
+        : 'Could not reach the background removal service. No credit was used.',
+    );
   }
+  clearTimeout(timer);
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    console.error('Poof API error', res.status, body);
+    console.error('Poof error', res.status, body);
+    if (res.status === 401) throw new HttpError(502, 'Poof API key is invalid. Check POOF_API_KEY in .env. No credit was used.');
+    if (res.status === 402) throw new HttpError(502, 'Your Poof account has no credits. Top up at https://poof.bg. No credit was used.');
+    if (res.status === 429) throw new HttpError(429, 'Background removal service is busy — please wait and try again. No credit was used.');
+    if (res.status >= 500) throw new HttpError(502, `Background removal service error (${res.status}). No credit was used.`);
     let detail = '';
-    try { detail = ' — ' + JSON.parse(body)?.errors?.[0]?.title; } catch { detail = ''; }
+    try { detail = ' — ' + JSON.parse(body)?.message; } catch { /* ignore */ }
     throw new HttpError(502, `Background removal failed (${res.status})${detail}. No credit was used.`);
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.startsWith('image/')) {
+    const preview = await res.text().catch(() => '');
+    console.error('Poof unexpected content-type:', contentType, preview.slice(0, 120));
+    throw new HttpError(502, 'Background removal returned an unexpected response. No credit was used.');
+  }
+
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function removeBackgroundRembg(buffer) {
+  // rembg HTTP sidecar: POST /api/remove  (https://github.com/danielgatis/rembg)
+  // Start locally with: rembg s  (default port 7000)
+  const form = new FormData();
+  form.set('file', new Blob([buffer], { type: 'image/png' }), 'image.png');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 55_000);
+
+  let res;
+  try {
+    res = await fetch(`${config.rembgUrl.replace(/\/$/, '')}/api/remove`, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    const isTimeout = err.name === 'AbortError' || err.name === 'TimeoutError';
+    console.error('rembg fetch error:', err.message);
+    throw new HttpError(
+      isTimeout ? 504 : 502,
+      isTimeout
+        ? 'Local background removal timed out. No credit was used.'
+        : `Could not reach the rembg sidecar at ${config.rembgUrl}. Is it running? No credit was used.`,
+    );
+  }
+  clearTimeout(timer);
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    console.error('rembg error', res.status, body);
+    throw new HttpError(502, `Local background removal failed (${res.status}). No credit was used.`);
   }
 
   return Buffer.from(await res.arrayBuffer());

@@ -92,7 +92,13 @@ export default function StudioPage({ active, request }) {
       // Re-sync credits from error payload if the backend included them
       // (e.g. 402 out-of-credits carries the real current balance).
       if (typeof err.credits === 'number') setCredits(err.credits);
-      fail(err);
+      // 501 means the feature is not configured — show it as an info notice,
+      // not a red error, so it doesn't look like something broke.
+      if (err.status === 501) {
+        setMessage({ text: err.message, error: false });
+      } else {
+        fail(err);
+      }
     } finally {
       // Always release the busy lock — no matter what happened.
       setBusy('');

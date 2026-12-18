@@ -39,8 +39,20 @@ export default function PropertiesPanel({ element: el, update, layer, remove, ed
       )}
       {el.type === 'image' && (
         <>
-          <button disabled={Boolean(busy) || credits < 1} onClick={() => editImage('removeBackground')}>Remove background (1 credit)</button>
-          <button disabled={Boolean(busy) || credits < 1} onClick={() => editImage('upscale')}>Upscale (1 credit)</button>
+          <button
+            disabled={Boolean(busy) || credits < 1}
+            onClick={() => editImage('removeBackground')}
+            title="Removes the background from this image (1 credit)"
+          >
+            Remove background (1 credit)
+          </button>
+          <button
+            disabled={Boolean(busy) || credits < 1}
+            onClick={() => editImage('upscale')}
+            title="Doubles the resolution of this image (1 credit)"
+          >
+            Upscale (1 credit)
+          </button>
         </>
       )}
 
