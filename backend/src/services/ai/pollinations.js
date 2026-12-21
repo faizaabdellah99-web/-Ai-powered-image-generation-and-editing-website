@@ -1,6 +1,7 @@
-// Image generation via Pollinations.ai (free, no API key needed).
-// Background removal via Poof API (requires POOF_API_KEY in .env).
-// Upscaling uses sharp local bicubic resize as a lightweight fallback.
+// Image generation  - Pollinations.ai (free, no API key needed).
+// Background removal - local rembg HTTP sidecar (free, no API key needed).
+//                      Start with: rembg s --port 7000 --no-ui
+// Upscaling          - sharp 2x Lanczos3 (runs in-process, always available).
 import sharp from 'sharp';
 import { config } from '../../config.js';
 import { HttpError } from '../../middleware/errors.js';
@@ -15,7 +16,7 @@ const DIMENSIONS = {
   '4:5':  { width: 819,  height: 1024 },
 };
 
-// ─── Text-to-image ────────────────────────────────────────────────────────────
+// --- Text-to-image -----------------------------------------------------------
 
 export async function generate({ prompt, aspectRatio }) {
   const { width, height } = DIMENSIONS[aspectRatio] ?? DIMENSIONS['1:1'];
@@ -23,8 +24,8 @@ export async function generate({ prompt, aspectRatio }) {
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
     `?width=${width}&height=${height}&nologo=true&nofeed=true`;
 
-  // 25-second timeout — well under the Vite proxy / browser timeout so the
-  // client always receives a clean JSON error rather than an ECONNRESET drop.
+  // 25 s - well under the Vite proxy / browser timeout so the client always
+  // receives a clean JSON error rather than an ECONNRESET drop.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25_000);
 
@@ -48,7 +49,7 @@ export async function generate({ prompt, aspectRatio }) {
     const body = await res.text().catch(() => '');
     console.error('Pollinations error', res.status, body);
     if (res.status === 429) {
-      throw new HttpError(429, 'The image service is busy — please wait a moment and try again. No credit was used.');
+      throw new HttpError(429, 'The image service is busy - please wait a moment and try again. No credit was used.');
     }
     if (res.status >= 500) {
       throw new HttpError(502, `The image service is temporarily unavailable (${res.status}). No credit was used.`);
@@ -70,130 +71,131 @@ export async function generate({ prompt, aspectRatio }) {
     console.error('Pollinations body read error:', err.message);
     throw new HttpError(502, 'Failed to read the generated image. No credit was used.');
   }
-
   return buffer;
 }
 
-// ─── Background removal ───────────────────────────────────────────────────────
-// Provider priority:
-//   1. Poof (poof.bg) — if POOF_API_KEY is set
-//   2. Local rembg sidecar — if REMBG_URL is set (e.g. http://localhost:7000)
-//   3. Clear 501 explaining what to configure — no silent fallback, no credit charge
+// --- Background removal ------------------------------------------------------
+// Uses the local rembg HTTP server: POST /api/remove?model=<model>
+// Field name: file  (raw bytes, multipart/form-data)
+//
+// rembg docs:  https://github.com/danielgatis/rembg
+// Quick start: pip install rembg[cli] && rembg s --port 7000 --no-ui
+//
+// Timeout ladder (each outer layer must be longer than the layer inside it):
+//   rembg fetch     config.rembgTimeoutMs  (default 600 s)   <- this file
+//   route socket    rembgTimeoutMs + 10 s                     <- routes/ai.js
+//   browser fetch   rembgTimeoutMs + 20 s                     <- frontend/api.js
 
 export async function removeBackground(buffer) {
-  if (config.poofApiKey) return removeBackgroundPoof(buffer);
-  if (config.rembgUrl)   return removeBackgroundRembg(buffer);
-  throw new HttpError(
-    501,
-    'Background removal is not configured. ' +
-    'Add POOF_API_KEY (get one at https://poof.bg) ' +
-    'or set REMBG_URL to a running rembg sidecar (see .env.example). ' +
-    'No credit was used.',
-  );
-}
+  const endpoint = `${config.rembgUrl}/api/remove`;
+  const model    = config.rembgModel;      // e.g. "u2netp"
+  const timeoutMs = config.rembgTimeoutMs; // e.g. 600 000
 
-async function removeBackgroundPoof(buffer) {
-  // Poof REST API — POST multipart/form-data to /v1/image/background/remove
-  // Docs: https://poof.bg/docs  Auth: X-API-Key header
+  // Convert to PNG so rembg always receives a decodable format.
+  let pngBuffer;
+  try {
+    pngBuffer = await sharp(buffer).png().toBuffer();
+  } catch (err) {
+    console.error('[rembg] pre-process error:', err.message);
+    throw new HttpError(400, 'Could not read the source image. No credit was used.');
+  }
+
+  // rembg 2.x reads `model` from multipart FormData on POST /api/remove
+  // (query string params are ignored on POST and fall back to bria-rmbg).
   const form = new FormData();
-  form.set('image', new Blob([buffer], { type: 'image/png' }), 'image.png');
-  form.set('format', 'png');   // transparent PNG output
+  form.set('file', new Blob([pngBuffer], { type: 'image/png' }), 'image.png');
+  form.set('model', model);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 55_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+
+  console.log(`[rembg] POST ${endpoint}  timeout=${timeoutMs} ms  model=${model}  inputBytes=${pngBuffer.length}`);
 
   let res;
   try {
-    res = await fetch('https://api.poof.bg/v1/image/background/remove', {
-      method: 'POST',
-      headers: { 'X-API-Key': config.poofApiKey },
-      body: form,
-      signal: controller.signal,
-    });
+    res = await fetch(endpoint, { method: 'POST', body: form, signal: controller.signal });
   } catch (err) {
     clearTimeout(timer);
+    const elapsed = Date.now() - startedAt;
     const isTimeout = err.name === 'AbortError' || err.name === 'TimeoutError';
-    console.error('Poof fetch error:', err.message);
+    const code = err.cause?.code ?? err.code ?? err.name ?? 'UNKNOWN';
+    console.error(
+      `[rembg] fetch failed after ${elapsed} ms` +
+      `  url=${endpoint}  code=${code}  isTimeout=${isTimeout}  error="${err.message}"`,
+    );
+    if (isTimeout) {
+      throw new HttpError(
+        504,
+        `Background removal timed out after ${Math.round(elapsed / 1000)} s ` +
+        `(model may still be downloading on first run). ` +
+        `No credit was used. Please try again.`,
+      );
+    }
     throw new HttpError(
-      isTimeout ? 504 : 502,
-      isTimeout
-        ? 'Background removal timed out. Please try again. No credit was used.'
-        : 'Could not reach the background removal service. No credit was used.',
+      503,
+      `Background removal service is offline (${code}). ` +
+      `Start it with: rembg s --port 7000 --no-ui  then try again. ` +
+      `No credit was used.`,
     );
   }
   clearTimeout(timer);
+  const elapsed = Date.now() - startedAt;
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    console.error('Poof error', res.status, body);
-    if (res.status === 401) throw new HttpError(502, 'Poof API key is invalid. Check POOF_API_KEY in .env. No credit was used.');
-    if (res.status === 402) throw new HttpError(502, 'Your Poof account has no credits. Top up at https://poof.bg. No credit was used.');
-    if (res.status === 429) throw new HttpError(429, 'Background removal service is busy — please wait and try again. No credit was used.');
-    if (res.status >= 500) throw new HttpError(502, `Background removal service error (${res.status}). No credit was used.`);
-    let detail = '';
-    try { detail = ' — ' + JSON.parse(body)?.message; } catch { /* ignore */ }
-    throw new HttpError(502, `Background removal failed (${res.status})${detail}. No credit was used.`);
+    console.error(
+      `[rembg] HTTP ${res.status} after ${elapsed} ms` +
+      `  url=${endpoint}  body="${body.slice(0, 300)}"`,
+    );
+    if (res.status === 413) {
+      throw new HttpError(400, 'Image is too large for background removal (max 50 MB). No credit was used.');
+    }
+    if (res.status === 422) {
+      throw new HttpError(400, `rembg rejected the request (422): ${body.slice(0, 200)}. No credit was used.`);
+    }
+    throw new HttpError(502, `Background removal failed (HTTP ${res.status}) after ${Math.round(elapsed / 1000)} s. No credit was used.`);
   }
 
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.startsWith('image/')) {
     const preview = await res.text().catch(() => '');
-    console.error('Poof unexpected content-type:', contentType, preview.slice(0, 120));
-    throw new HttpError(502, 'Background removal returned an unexpected response. No credit was used.');
-  }
-
-  return Buffer.from(await res.arrayBuffer());
-}
-
-async function removeBackgroundRembg(buffer) {
-  // rembg HTTP sidecar: POST /api/remove  (https://github.com/danielgatis/rembg)
-  // Start locally with: rembg s  (default port 7000)
-  const form = new FormData();
-  form.set('file', new Blob([buffer], { type: 'image/png' }), 'image.png');
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 55_000);
-
-  let res;
-  try {
-    res = await fetch(`${config.rembgUrl.replace(/\/$/, '')}/api/remove`, {
-      method: 'POST',
-      body: form,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(timer);
-    const isTimeout = err.name === 'AbortError' || err.name === 'TimeoutError';
-    console.error('rembg fetch error:', err.message);
-    throw new HttpError(
-      isTimeout ? 504 : 502,
-      isTimeout
-        ? 'Local background removal timed out. No credit was used.'
-        : `Could not reach the rembg sidecar at ${config.rembgUrl}. Is it running? No credit was used.`,
+    console.error(
+      `[rembg] unexpected content-type after ${elapsed} ms` +
+      `  url=${endpoint}  content-type="${contentType}"  body="${preview.slice(0, 200)}"`,
     );
-  }
-  clearTimeout(timer);
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    console.error('rembg error', res.status, body);
-    throw new HttpError(502, `Local background removal failed (${res.status}). No credit was used.`);
+    throw new HttpError(502, `Background removal returned an unexpected response (content-type: ${contentType}). No credit was used.`);
   }
 
-  return Buffer.from(await res.arrayBuffer());
+  let result;
+  try {
+    result = Buffer.from(await res.arrayBuffer());
+  } catch (err) {
+    console.error(`[rembg] body read error after ${elapsed} ms  url=${endpoint}  error="${err.message}"`);
+    throw new HttpError(502, 'Failed to read the background-removed image. No credit was used.');
+  }
+
+  console.log(`[rembg] OK  url=${endpoint}  model=${model}  status=${res.status}  elapsed=${elapsed} ms  outputBytes=${result.length}`);
+  return result;
 }
 
-// ─── Upscaling ────────────────────────────────────────────────────────────────
+// --- Upscaling ---------------------------------------------------------------
 
 export async function upscale(buffer) {
   const { width, height } = await sharp(buffer).metadata();
-  if (Math.max(width, height) >= 4096) {
+  if (!width || !height) {
+    throw new HttpError(400, 'Could not read image dimensions. No credit was used.');
+  }
+  const maxSide = Math.max(width, height);
+  if (maxSide >= 4096) {
     throw new HttpError(400, 'This image is already at the maximum resolution (4096 px).');
   }
-  // 2× bicubic upscale, capped at 4096 on the long side.
-  const factor = Math.min(2, Math.floor(4096 / Math.max(width, height)));
+  // 2x Lanczos3, capped at 4096 on the long side (no flooring so 2049-4095px images still upscale).
+  const factor = Math.min(2, 4096 / maxSide);
+  const nextWidth = Math.round(width * factor);
+  const nextHeight = Math.round(height * factor);
   return sharp(buffer)
-    .resize(width * factor, height * factor, { kernel: sharp.kernel.lanczos3 })
+    .resize(nextWidth, nextHeight, { kernel: sharp.kernel.lanczos3 })
     .png()
     .toBuffer();
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { downloadAsset, useAssetUrl } from '../assetCache.js';
+import { downloadAsset, evictAsset, useAssetUrl } from '../assetCache.js';
 
 const FILTERS = [['', 'All images'], ['generated', 'Generated'], ['bg-removed', 'Cut-outs'],
   ['upscaled', 'Upscaled'], ['upload', 'Uploads'], ['export', 'Exports']];
@@ -31,7 +31,7 @@ export default function GalleryPage({ sendToStudio }) {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [designs, setDesigns] = useState([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const onError = useCallback((e) => setError(e.message), []);
 
@@ -49,21 +49,31 @@ export default function GalleryPage({ sendToStudio }) {
   useEffect(() => { load(1); }, [load]);
   useEffect(() => { api.designs().then((r) => setDesigns(r.designs), onError); }, [onError]);
 
-  async function run(task) {
-    setBusy(true);
+  async function run(label, task) {
+    setBusy(label);
     setError('');
     try {
       await task();
       await load(1);
     } catch (e) {
-      onError(e);
+      if (typeof e.credits === 'number') setCredits(e.credits);
+      const msg = e.status === 409
+        ? `${e.message} Use the "Unlock credits" button in the top bar to clear the lock.`
+        : e.message;
+      setError(msg);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   }
-  const edit = (operation, asset) => run(async () => setCredits((await api[operation](asset.id)).credits));
+  const edit = (operation, asset) => run(
+    operation === 'upscale' ? 'Upscaling…' : 'Removing background…',
+    async () => setCredits((await api[operation](asset.id)).credits),
+  );
   const remove = (asset) => window.confirm('Delete this image? Designs that use it will lose it.')
-    && run(() => api.deleteAsset(asset.id));
+    && run('Deleting…', async () => {
+      await api.deleteAsset(asset.id);
+      evictAsset(asset.id);
+    });
 
   async function removeDesign(design) {
     if (!window.confirm(`Delete "${design.name}"?`)) return;
@@ -100,11 +110,11 @@ export default function GalleryPage({ sendToStudio }) {
           <button key={value} aria-selected={kind === value} onClick={() => setKind(value)}>{label}</button>
         ))}
       </div>
-      {busy && <p>Working…</p>}
+      {busy && <p>{busy}</p>}
       {!assets.length && <p className="muted">No images here yet.</p>}
       <div className="cards">
         {assets.map((a) => (
-          <AssetCard key={a.id} asset={a} busy={busy} credits={user.credits} sendToStudio={sendToStudio}
+          <AssetCard key={a.id} asset={a} busy={Boolean(busy)} credits={user.credits} sendToStudio={sendToStudio}
             edit={edit} remove={remove} onError={onError} />
         ))}
       </div>

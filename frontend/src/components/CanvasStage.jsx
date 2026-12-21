@@ -23,11 +23,12 @@ export default function CanvasStage({ design, images, selectedId, onSelect, disp
   useEffect(() => {
     const canvas = canvasRef.current;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(design.width * scale * dpr);
-    canvas.height = Math.round(design.height * scale * dpr);
+    const filterScale = scale * dpr;
+    canvas.width = Math.round(design.width * filterScale);
+    canvas.height = Math.round(design.height * filterScale);
     const ctx = canvas.getContext('2d');
-    ctx.scale(scale * dpr, scale * dpr);
-    drawDesign(ctx, design, images);
+    ctx.scale(filterScale, filterScale);
+    drawDesign(ctx, design, images, filterScale);
   }, [design, images, scale]);
 
   const toDesign = (e) => {
@@ -40,8 +41,9 @@ export default function CanvasStage({ design, images, selectedId, onSelect, disp
     const p = toDesign(e);
     const handle = e.target.dataset.handle;
     const el = handle ? selected : hitTest(design.elements, p);
+    if (handle && (!el || el.locked || el.hidden)) return;
     onSelect(el?.id ?? null);
-    if (!el) return;
+    if (!el || el.locked || el.hidden) return;
     document.activeElement?.blur(); // so keyboard shortcuts apply to the canvas
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -74,23 +76,23 @@ export default function CanvasStage({ design, images, selectedId, onSelect, disp
       <div className="stage" data-testid="stage" style={{ width: design.width * scale, height: design.height * scale }}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
         <canvas ref={canvasRef} />
-        {selected && (
-          <div className="selection" data-testid="selection" style={{
+        {selected && !selected.hidden && (
+          <div className={`selection ${selected.locked ? 'locked' : ''}`} data-testid="selection" style={{
             left: (selected.x - selected.width / 2) * scale,
             top: (selected.y - selected.height / 2) * scale,
             width: selected.width * scale,
             height: selected.height * scale,
             transform: `rotate(${selected.rotation}deg)`,
           }}>
-            {['-1,-1', '1,-1', '-1,1', '1,1'].map((h) => {
+            {!selected.locked && ['-1,-1', '1,-1', '-1,1', '1,1'].map((h) => {
               const [sx, sy] = h.split(',').map(Number);
               return <i key={h} data-handle={h} className="handle" style={{ left: sx < 0 ? '0%' : '100%', top: sy < 0 ? '0%' : '100%' }} />;
             })}
-            <i data-handle="rotate" className="handle rotate" title="Rotate (Shift snaps)" />
+            {!selected.locked && <i data-handle="rotate" className="handle rotate" title="Rotate (Shift snaps)" />}
           </div>
         )}
       </div>
-      <small className="hint">{design.width} × {design.height} px · {Math.round(scale * 100)}%</small>
+      <small className="hint">{design.width} × {design.height} px · {Math.round(scale * 100)}% · Del delete · Ctrl+Z/Y undo/redo · Arrows nudge</small>
     </div>
   );
 }

@@ -20,6 +20,13 @@ export function loadAsset(id) {
   return cache.get(id);
 }
 
+export function evictAsset(id) {
+  const entry = cache.get(id);
+  if (!entry) return;
+  cache.delete(id);
+  entry.then((a) => URL.revokeObjectURL(a.url), () => {});
+}
+
 export function clearAssetCache() {
   for (const promise of cache.values()) promise.then((a) => URL.revokeObjectURL(a.url), () => {});
   cache.clear();

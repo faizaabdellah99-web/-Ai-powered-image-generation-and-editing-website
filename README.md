@@ -4,7 +4,8 @@ A Canva-style design studio with AI image generation, background removal and ups
 React + Vite, Node + Express, MongoDB + Mongoose. No payments.
 
 ## Quick start
-Needs Node 20.19+ and MongoDB (local, Atlas, or `docker compose up -d`).
+Needs Node 20.19+, MongoDB (local, Atlas, or `docker compose up -d`), and optionally
+[`rembg`](https://github.com/danielgatis/rembg) for background removal.
 
 ```bash
 # Terminal 1: API
@@ -17,16 +18,21 @@ npm run dev               # http://localhost:4000
 cd frontend
 npm install
 npm run dev               # open http://localhost:5173
+
+# Terminal 3 (optional, for background removal): local rembg server
+pip install rembg[cli]
+rembg s --port 7000 --no-ui
 ```
 
-With the API running in mock mode, `cd backend && npm run smoke` checks auth, credits,
+With the API (and rembg) running, `cd backend && npm run smoke` checks auth, credits,
 AI routes, designs and data isolation end to end.
 
-## AI providers
-| `AI_PROVIDER` | What happens |
+## AI services
+| Feature | Provider |
 |---|---|
-| `mock` (default) | Free placeholders, no AI. Generate draws a labelled graphic, background removal only erases flat backdrops, upscale is a plain 2x resize. |
-| `stability` | Stability AI: `generate/core`, `edit/remove-background`, `upscale/fast`. Set `STABILITY_API_KEY`. Each call is billed by Stability. |
+| Text to image | [Pollinations.ai](https://pollinations.ai) (free, no API key required) |
+| Background removal | Local [`rembg`](https://github.com/danielgatis/rembg) HTTP server (`REMBG_URL`, `REMBG_MODEL=u2netp`, `REMBG_TIMEOUT_MS`) |
+| Upscaling | In-process `sharp` Lanczos3 2× resize (capped at 4096 px on the long side) |
 
 To use another vendor, add a module in `backend/src/services/ai/` exporting `generate`,
 `removeBackground` and `upscale`, then select it in `index.js`.
@@ -45,6 +51,7 @@ All routes are under `/api`. All except `health`, `config`, `register` and `logi
 |---|---|
 | POST `/auth/register`, `/auth/login`; GET `/auth/me` | Accounts |
 | POST `/credits/topup` | Demo credits |
+| POST `/credits/unlock` | Clear stuck credit holds |
 | POST `/ai/generate` `{prompt, aspectRatio}` | Text to image |
 | POST `/ai/remove-background`, `/ai/upscale` | `{assetId}` or multipart `image` |
 | GET, POST `/assets`; GET `/assets/:id/file`; DELETE `/assets/:id` | Library |

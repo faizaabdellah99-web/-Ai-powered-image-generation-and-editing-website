@@ -45,12 +45,28 @@ function shapePath(ctx, shape, w, h) {
   ctx.closePath();
 }
 
-export function drawDesign(ctx, design, images) {
+export function imageFilterCss(el, blurScale = 1) {
+  const brightness = el.brightness ?? 100;
+  const contrast = el.contrast ?? 100;
+  const saturation = el.saturation ?? 100;
+  const blur = el.blur ?? 0;
+  const grayscale = el.grayscale ?? 0;
+  const parts = [];
+  if (brightness !== 100) parts.push(`brightness(${brightness}%)`);
+  if (contrast !== 100) parts.push(`contrast(${contrast}%)`);
+  if (saturation !== 100) parts.push(`saturate(${saturation}%)`);
+  if (grayscale !== 0) parts.push(`grayscale(${grayscale}%)`);
+  if (blur > 0) parts.push(`blur(${(blur * blurScale).toFixed(2)}px)`);
+  return parts.length ? parts.join(' ') : 'none';
+}
+
+export function drawDesign(ctx, design, images, filterScale = 1) {
   if (design.background !== 'transparent') {
     ctx.fillStyle = design.background;
     ctx.fillRect(0, 0, design.width, design.height);
   }
   for (const el of design.elements) {
+    if (el.hidden) continue;
     const { width: w, height: h } = el;
     ctx.save();
     ctx.translate(el.x, el.y);
@@ -58,8 +74,14 @@ export function drawDesign(ctx, design, images) {
     ctx.globalAlpha = el.opacity;
     if (el.type === 'image') {
       const image = images.get(el.assetId);
-      if (image) ctx.drawImage(image, -w / 2, -h / 2, w, h);
-      else { ctx.fillStyle = '#ddd'; ctx.fillRect(-w / 2, -h / 2, w, h); }
+      if (image) {
+        const filter = imageFilterCss(el, filterScale);
+        if (filter !== 'none') ctx.filter = filter;
+        ctx.drawImage(image, -w / 2, -h / 2, w, h);
+      } else {
+        ctx.fillStyle = '#ddd';
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+      }
     } else if (el.type === 'shape') {
       shapePath(ctx, el.shape, w, h);
       ctx.fillStyle = el.fill;
@@ -84,7 +106,7 @@ export function renderToBlob(design, images, { type = 'image/png', scale = 1 } =
   const ctx = canvas.getContext('2d');
   if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   ctx.scale(scale, scale);
-  drawDesign(ctx, design, images);
+  drawDesign(ctx, design, images, scale);
   return new Promise((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Export failed'))), type, 0.92)
   );

@@ -25,7 +25,7 @@ export default function AuthPage() {
   return (
     <main className="auth">
       <form onSubmit={submit}>
-        <h1>Canvas AI Studio</h1>
+        <h1>FrameLab AI</h1>
         <p>{signup ? 'Create an account and get 5 free credits.' : 'Log in to your workspace.'}</p>
         {signup && <label>Name<input {...bind('name')} required maxLength={60} autoComplete="name" /></label>}
         <label>Email<input type="email" {...bind('email')} required autoComplete="email" /></label>

@@ -3,9 +3,10 @@ const rotate = (x, y, deg) => {
   return { x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) };
 };
 
-// Topmost element under a point (design coordinates).
+// Topmost visible, unlocked element under a point (design coordinates).
 export function hitTest(elements, p) {
   return [...elements].reverse().find((el) => {
+    if (el.hidden || el.locked) return false;
     const local = rotate(p.x - el.x, p.y - el.y, -el.rotation);
     return Math.abs(local.x) <= el.width / 2 && Math.abs(local.y) <= el.height / 2;
   });

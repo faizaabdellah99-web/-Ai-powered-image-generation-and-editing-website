@@ -13,12 +13,33 @@ export const blankDesign = (width = 1080, height = 1080) => ({
 });
 
 const base = (design, width, height) => ({
-  id: crypto.randomUUID(), x: design.width / 2, y: design.height / 2, width, height, rotation: 0, opacity: 1,
+  id: crypto.randomUUID(),
+  x: design.width / 2,
+  y: design.height / 2,
+  width,
+  height,
+  rotation: 0,
+  opacity: 1,
+  hidden: false,
+  locked: false,
 });
+
+export const DEFAULT_FILTERS = {
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  blur: 0,
+  grayscale: 0,
+};
 
 export function imageElement(design, asset) {
   const scale = Math.min((design.width * 0.8) / asset.width, (design.height * 0.8) / asset.height);
-  return { ...base(design, asset.width * scale, asset.height * scale), type: 'image', assetId: asset.id };
+  return {
+    ...base(design, asset.width * scale, asset.height * scale),
+    type: 'image',
+    assetId: asset.id,
+    ...DEFAULT_FILTERS,
+  };
 }
 
 export function shapeElement(design, shape) {

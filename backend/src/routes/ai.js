@@ -4,28 +4,38 @@ import { uploadImage } from '../middleware/upload.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { HttpError } from '../middleware/errors.js';
 import { ai, ASPECT_RATIOS } from '../services/ai/index.js';
-import { withCredit } from '../services/credits.js';
+import { withCredit, HOLD_TTL } from '../services/credits.js';
 import { createAsset, findOwnedAsset, toPublicAsset } from '../services/assets.js';
 import { normalizeImage } from '../services/images.js';
 import { readFile } from '../services/storage.js';
+import { config } from '../config.js';
 
 const router = Router();
 router.use(rateLimit({ windowMs: 60 * 1000, max: 20 }), requireAuth);
 
-// Hard socket timeout for AI routes — ensures the socket is closed and a JSON
-// error is sent even if an upstream service hangs and our AbortController fails.
-const AI_SOCKET_TIMEOUT_MS = 30_000;
+// Socket timeouts per route. Each must be LONGER than its inner service
+// timeout so the AbortController in the service layer always fires first
+// with a clean JSON error rather than the socket hard-cutting the connection.
+//
+//   generate / upscale : inner 25 s   -> socket 30 s   -> browser 32 s
+//   remove-background  : inner rembgTimeoutMs (600 s default)
+//                                     -> socket +10 s  -> browser +20 s
+const GENERATE_SOCKET_MS = 30_000;
+const UPSCALE_SOCKET_MS  = 30_000;
+const REMBG_SOCKET_MS    = config.rembgTimeoutMs + 10_000;
 
-function withSocketTimeout(req, res, next) {
-  res.setTimeout(AI_SOCKET_TIMEOUT_MS, () => {
-    if (!res.headersSent) {
-      res.status(504).json({ error: 'Request timed out — please try again. No credit was used.' });
-    }
-  });
-  next();
+function socketTimeout(ms) {
+  return (req, res, next) => {
+    res.setTimeout(ms, () => {
+      if (!res.headersSent) {
+        res.status(504).json({ error: 'Request timed out - please try again. No credit was used.' });
+      }
+    });
+    next();
+  };
 }
 
-router.post('/generate', withSocketTimeout, async (req, res, next) => {
+router.post('/generate', socketTimeout(GENERATE_SOCKET_MS), async (req, res, next) => {
   try {
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     const aspectRatio = req.body?.aspectRatio || '1:1';
@@ -35,12 +45,11 @@ router.post('/generate', withSocketTimeout, async (req, res, next) => {
     const { result, credits } = await withCredit(req.user._id, async () => {
       const buffer = await ai.generate({ prompt, aspectRatio });
       const asset = await createAsset({ owner: req.user._id, kind: 'generated', buffer, prompt });
-      // Release the large image buffer from this closure immediately after saving.
       buffer.fill(0);
       return asset;
-    });
+    }, HOLD_TTL.generate);
 
-    if (res.headersSent) return; // socket timeout already responded
+    if (res.headersSent) return;
     res.status(201).json({ asset: toPublicAsset(result), credits });
   } catch (err) {
     if (res.headersSent) return;
@@ -48,40 +57,58 @@ router.post('/generate', withSocketTimeout, async (req, res, next) => {
   }
 });
 
-// Edits accept either an uploaded file ("image") or the id of a saved asset ("assetId").
-// assetId can arrive as multipart field OR as a JSON body (content-type: application/json).
-function editRoute(path, kind, operation) {
-  router.post(path, withSocketTimeout, (req, res, next) => {
-    if (req.is('application/json')) return next();
-    uploadImage(req, res, next);
-  }, async (req, res, next) => {
-    try {
-      let input;
-      let source;
-      if (req.file) {
-        input = (await normalizeImage(req.file.buffer)).buffer;
-      } else {
-        const assetId = req.body?.assetId;
-        if (!assetId) throw new HttpError(400, 'Provide an image file or an assetId');
-        source = await findOwnedAsset(assetId, req.user._id);
-        input = await readFile(source.storageKey);
+// Edits accept either an uploaded file ("image") or the id of a saved asset
+// ("assetId"). assetId can arrive as multipart field OR application/json body.
+function editRoute(path, kind, operation, socketMs, holdTtlMs) {
+  router.post(
+    path,
+    socketTimeout(socketMs),
+    (req, res, next) => {
+      if (req.is('application/json')) return next();
+      uploadImage(req, res, next);
+    },
+    async (req, res, next) => {
+      const startedAt = Date.now();
+      try {
+        let input;
+        let source;
+        if (req.file) {
+          input = (await normalizeImage(req.file.buffer)).buffer;
+        } else {
+          const assetId = req.body?.assetId;
+          if (!assetId) throw new HttpError(400, 'Provide an image file or an assetId');
+          source = await findOwnedAsset(assetId, req.user._id);
+          input = await readFile(source.storageKey);
+        }
+
+        const { result, credits } = await withCredit(req.user._id, async () => {
+          const buffer = await ai[operation](input);
+          const asset = await createAsset({
+            owner: req.user._id,
+            kind,
+            buffer,
+            prompt: source?.prompt,
+            sourceAsset: source?._id,
+          });
+          buffer.fill(0);
+          return asset;
+        }, holdTtlMs);
+
+        if (res.headersSent) return;
+        const elapsed = Date.now() - startedAt;
+        console.log(`[route] POST /api/ai${path} OK  elapsed=${elapsed} ms`);
+        res.status(201).json({ asset: toPublicAsset(result), credits });
+      } catch (err) {
+        if (res.headersSent) return;
+        const elapsed = Date.now() - startedAt;
+        console.error(`[route] POST /api/ai${path} failed  elapsed=${elapsed} ms  error="${err.message}"`);
+        next(err);
       }
-      const { result, credits } = await withCredit(req.user._id, async () => {
-        const buffer = await ai[operation](input);
-        const asset = await createAsset({ owner: req.user._id, kind, buffer, prompt: source?.prompt, sourceAsset: source?._id });
-        buffer.fill(0);
-        return asset;
-      });
-      if (res.headersSent) return;
-      res.status(201).json({ asset: toPublicAsset(result), credits });
-    } catch (err) {
-      if (res.headersSent) return;
-      next(err);
-    }
-  });
+    },
+  );
 }
 
-editRoute('/remove-background', 'bg-removed', 'removeBackground');
-editRoute('/upscale', 'upscaled', 'upscale');
+editRoute('/remove-background', 'bg-removed', 'removeBackground', REMBG_SOCKET_MS,   HOLD_TTL.rembg);
+editRoute('/upscale',           'upscaled',   'upscale',          UPSCALE_SOCKET_MS, HOLD_TTL.upscale);
 
 export default router;

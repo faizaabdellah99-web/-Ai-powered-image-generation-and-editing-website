@@ -10,6 +10,8 @@ router.use(requireAuth);
 const FIELDS = [
   'id', 'type', 'x', 'y', 'width', 'height', 'rotation', 'opacity', 'assetId',
   'text', 'fontFamily', 'fontSize', 'color', 'bold', 'italic', 'align', 'shape', 'fill',
+  'hidden', 'locked',
+  'brightness', 'contrast', 'saturation', 'blur', 'grayscale',
 ];
 
 function readDesign(body = {}) {

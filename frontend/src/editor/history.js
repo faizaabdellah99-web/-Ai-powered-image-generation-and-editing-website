@@ -46,3 +46,19 @@ export function moveLayer(id, direction) {
     return { ...design, elements };
   };
 }
+
+// Reorder an element inside design.elements from one array index to another.
+export function reorderLayer(draggedId, targetId, placeAbove) {
+  return (design) => {
+    if (!draggedId || !targetId || draggedId === targetId) return design;
+    const from = design.elements.findIndex((e) => e.id === draggedId);
+    if (from < 0) return design;
+    const elements = [...design.elements];
+    const [moved] = elements.splice(from, 1);
+    const targetIdx = elements.findIndex((e) => e.id === targetId);
+    if (targetIdx < 0) return design;
+    // Higher array index = drawn on top (higher visual layer).
+    elements.splice(placeAbove ? targetIdx + 1 : targetIdx, 0, moved);
+    return { ...design, elements };
+  };
+}
