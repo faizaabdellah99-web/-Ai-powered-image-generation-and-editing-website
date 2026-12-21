@@ -12,10 +12,11 @@ const FIELDS = [
   'text', 'fontFamily', 'fontSize', 'color', 'bold', 'italic', 'align', 'shape', 'fill',
   'hidden', 'locked',
   'brightness', 'contrast', 'saturation', 'blur', 'grayscale',
+  'cropShape', 'cropRadius', 'cropTop', 'cropRight', 'cropBottom', 'cropLeft',
 ];
 
 function readDesign(body = {}) {
-  const { name, width, height, background, elements, thumbnail } = body;
+  const { name, width, height, background, backgroundAssetId, elements, thumbnail } = body;
   const validSize = (n) => Number.isFinite(n) && n >= 100 && n <= 4000;
   if (!validSize(width) || !validSize(height)) throw new HttpError(400, 'Canvas size must be 100 to 4000 px');
   if (!Array.isArray(elements) || elements.length > 200) throw new HttpError(400, 'Invalid elements (max 200)');
@@ -26,7 +27,8 @@ function readDesign(body = {}) {
   return {
     name: (typeof name === 'string' && name.trim().slice(0, 100)) || 'Untitled design',
     width, height,
-    background: typeof background === 'string' ? background.slice(0, 20) : '#ffffff',
+    background: typeof background === 'string' ? background.slice(0, 200) : '#ffffff',
+    backgroundAssetId: isObjectId(backgroundAssetId) ? backgroundAssetId : null,
     elements: clean,
     thumbnail: typeof thumbnail === 'string' && thumbnail.startsWith('data:image/') ? thumbnail : undefined,
   };
@@ -34,7 +36,8 @@ function readDesign(body = {}) {
 
 const toPublic = (d) => ({
   id: String(d._id), name: d.name, width: d.width, height: d.height,
-  background: d.background, thumbnail: d.thumbnail, updatedAt: d.updatedAt,
+  background: d.background, backgroundAssetId: d.backgroundAssetId || null,
+  thumbnail: d.thumbnail, updatedAt: d.updatedAt,
 });
 
 async function findOwned(req) {

@@ -1,4 +1,4 @@
-import { DEFAULT_FILTERS, FONTS } from '../editor/elements.js';
+import { DEFAULT_CROP, DEFAULT_FILTERS, FONTS } from '../editor/elements.js';
 import LayersPanel from './LayersPanel.jsx';
 
 const FILTER_CONTROLS = [
@@ -7,6 +7,13 @@ const FILTER_CONTROLS = [
   { key: 'saturation', label: 'Saturation', min: 0, max: 200, unit: '%', fallback: 100 },
   { key: 'blur',       label: 'Blur',       min: 0, max: 20,  unit: 'px', fallback: 0, step: 0.5 },
   { key: 'grayscale',  label: 'Grayscale',  min: 0, max: 100, unit: '%', fallback: 0 },
+];
+
+const CROP_SIDES = [
+  { key: 'cropTop',    label: 'Top' },
+  { key: 'cropBottom', label: 'Bottom' },
+  { key: 'cropLeft',   label: 'Left' },
+  { key: 'cropRight',  label: 'Right' },
 ];
 
 function AlignIcon({ align }) {
@@ -30,6 +37,9 @@ export default function PropertiesPanel({
   reorderLayer,
   remove,
   editImage,
+  setAsBackground,
+  canCompare,
+  onCompare,
   busy,
   credits,
 }) {
@@ -55,6 +65,10 @@ export default function PropertiesPanel({
 
   const hasFilterChanges = el?.type === 'image' && FILTER_CONTROLS.some(
     (c) => (el[c.key] ?? c.fallback) !== c.fallback,
+  );
+  const cropShape = el?.cropShape || 'none';
+  const hasCropChanges = el?.type === 'image' && (
+    cropShape !== 'none' || CROP_SIDES.some((s) => (el[s.key] ?? 0) !== 0)
   );
 
   return (
@@ -217,6 +231,96 @@ export default function PropertiesPanel({
                 >
                   Upscale (1 credit)
                 </button>
+                <div className="row compact">
+                  <button
+                    type="button"
+                    className="mini-btn flex-1"
+                    onClick={() => setAsBackground(el.assetId)}
+                    title="Place this image behind the entire design"
+                  >
+                    Set as BG
+                  </button>
+                  {canCompare && (
+                    <button
+                      type="button"
+                      className="mini-btn flex-1"
+                      onClick={onCompare}
+                      title="Compare before and after"
+                    >
+                      Before / After
+                    </button>
+                  )}
+                </div>
+                {credits < 1 && (
+                  <p className="error small-note">Out of credits — click &ldquo;+10 demo credits&rdquo; in the top bar.</p>
+                )}
+              </section>
+
+              <section className="prop-group" aria-label="Crop and mask">
+                <div className="section-head">
+                  <h4>Crop &amp; Mask (Free)</h4>
+                  <button
+                    type="button"
+                    className="link mini-link"
+                    disabled={locked || !hasCropChanges}
+                    onClick={() => update({ ...DEFAULT_CROP })}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="btn-group full" role="group" aria-label="Mask shape">
+                  {[['none', 'Rect'], ['circle', 'Circle'], ['rounded', 'Rounded']].map(([shape, label]) => (
+                    <button
+                      key={shape}
+                      type="button"
+                      disabled={locked}
+                      aria-pressed={cropShape === shape}
+                      onClick={() => update({ cropShape: shape })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {cropShape === 'rounded' && (
+                  <label className="slider-row">
+                    <span className="slider-label">
+                      <span>Corner radius</span>
+                      <span className="slider-val">{el.cropRadius ?? 12}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={50}
+                      step={1}
+                      disabled={locked}
+                      value={el.cropRadius ?? 12}
+                      onChange={(e) => update({ cropRadius: Number(e.target.value) })}
+                    />
+                  </label>
+                )}
+                <div className="grid">
+                  {CROP_SIDES.map((s) => {
+                    const value = el[s.key] ?? 0;
+                    return (
+                      <label key={s.key} className="slider-row">
+                        <span className="slider-label">
+                          <span>{s.label}</span>
+                          <span className="slider-val">{value}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          aria-label={`Crop ${s.label}`}
+                          min={0}
+                          max={45}
+                          step={1}
+                          disabled={locked}
+                          value={value}
+                          onChange={(e) => update({ [s.key]: Number(e.target.value) })}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
               </section>
 
               <section className="prop-group" aria-label="Image adjustments">

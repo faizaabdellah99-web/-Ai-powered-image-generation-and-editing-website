@@ -5,15 +5,45 @@ import { downloadBlob, loadAsset } from '../assetCache.js';
 import CanvasStage from '../components/CanvasStage.jsx';
 import Sidebar from '../components/Sidebar.jsx';
 import PropertiesPanel from '../components/PropertiesPanel.jsx';
+import BeforeAfterModal from '../components/BeforeAfterModal.jsx';
 import { blankDesign, imageElement } from '../editor/elements.js';
-import { fitText, renderToBlob } from '../editor/draw.js';
+import { fitText, renderToBlob, renderToSvgBlob } from '../editor/draw.js';
 import { historyReducer, initHistory, moveLayer, patchElement, reorderLayer } from '../editor/history.js';
 
+function designAssetIds(design) {
+  const ids = design.elements.filter((e) => e.type === 'image').map((e) => e.assetId);
+  if (design.backgroundAssetId) ids.push(design.backgroundAssetId);
+  return [...new Set(ids)];
+}
+
 async function loadImages(design) {
-  const ids = [...new Set(design.elements.filter((e) => e.type === 'image').map((e) => e.assetId))];
-  const loaded = await Promise.all(ids.map(async (id) => [id, (await loadAsset(id)).image]));
+  const loaded = await Promise.all(designAssetIds(design).map(async (id) => [id, (await loadAsset(id)).image]));
   return new Map(loaded);
 }
+
+async function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('Failed to read image'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function loadImageDataUrls(design) {
+  const loaded = await Promise.all(designAssetIds(design).map(async (id) => {
+    const { blob } = await loadAsset(id);
+    return [id, await blobToDataUrl(blob)];
+  }));
+  return new Map(loaded);
+}
+
+const EXPORT_FORMATS = {
+  png:  { label: 'PNG',  mime: 'image/png',     ext: 'png',  lossy: false, saveToGallery: true },
+  jpg:  { label: 'JPG',  mime: 'image/jpeg',    ext: 'jpg',  lossy: true,  saveToGallery: true },
+  webp: { label: 'WebP', mime: 'image/webp',    ext: 'webp', lossy: true,  saveToGallery: true },
+  svg:  { label: 'SVG',  mime: 'image/svg+xml', ext: 'svg',  lossy: false, saveToGallery: false },
+};
 
 export default function StudioPage({ active, request }) {
   const { user, setCredits } = useAuth();
@@ -25,6 +55,10 @@ export default function StudioPage({ active, request }) {
   const [message, setMessage] = useState({ text: '', error: false });
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [saved, setSaved] = useState(design);
+  const [compare, setCompare] = useState(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState('png');
+  const [exportQuality, setExportQuality] = useState(92);
   const dirty = design !== saved;
   const handledRequest = useRef(null);
   const failedAssets = useRef(new Set());
@@ -36,14 +70,14 @@ export default function StudioPage({ active, request }) {
   const fail = (err) => setMessage({ text: err.message, error: true });
   const note = (text) => setMessage({ text, error: false });
 
-  // Fetch any images the design references that aren't loaded yet.
+  // Fetch any images the design references (elements + background image) that aren't loaded yet.
   useEffect(() => {
-    for (const el of design.elements) {
-      if (el.type !== 'image' || images.has(el.assetId) || failedAssets.current.has(el.assetId)) continue;
-      loadAsset(el.assetId).then(
-        ({ image }) => setImages((m) => (m.has(el.assetId) ? m : new Map(m).set(el.assetId, image))),
+    for (const assetId of designAssetIds(design)) {
+      if (images.has(assetId) || failedAssets.current.has(assetId)) continue;
+      loadAsset(assetId).then(
+        ({ image }) => setImages((m) => (m.has(assetId) ? m : new Map(m).set(assetId, image))),
         () => {
-          failedAssets.current.add(el.assetId);
+          failedAssets.current.add(assetId);
           setMessage({ text: 'An image in this design could not be loaded (was it deleted?)', error: true });
         }
       );
@@ -67,6 +101,8 @@ export default function StudioPage({ active, request }) {
 
   function open(next) {
     failedAssets.current.clear();
+    setCompare(null);
+    setCompareOpen(false);
     dispatch({ type: 'load', design: next });
     setSaved(next);
     setSelectedId(null);
@@ -118,10 +154,13 @@ export default function StudioPage({ active, request }) {
 
   function editImage(operation) {
     if (!selected || selected.locked) return;
-    const { id } = selected;
+    const { id, assetId: beforeAssetId } = selected;
     const label = operation === 'upscale' ? 'Upscaling…' : 'Removing background…';
-    runAi(label, () => api[operation](selected.assetId), (asset) =>
-      change(patchElement(id, (e) => ({ ...e, assetId: asset.id, height: (e.width * asset.height) / asset.width }))));
+    runAi(label, () => api[operation](beforeAssetId), (asset) => {
+      change(patchElement(id, (e) => ({ ...e, assetId: asset.id, height: (e.width * asset.height) / asset.width })));
+      setCompare({ beforeAssetId, afterAssetId: asset.id, operation, elementId: id });
+      setCompareOpen(true);
+    });
   }
 
   async function upload(file) {
@@ -145,11 +184,7 @@ export default function StudioPage({ active, request }) {
       const thumb = await renderToBlob(snapshot, await loadImages(snapshot), {
         type: 'image/jpeg', scale: 320 / Math.max(snapshot.width, snapshot.height),
       });
-      const thumbnail = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.readAsDataURL(thumb);
-      });
+      const thumbnail = await blobToDataUrl(thumb);
       const { id, ...body } = snapshot;
       const result = await api.saveDesign(id, { ...body, thumbnail });
       if (latest.current === snapshot) {
@@ -168,18 +203,28 @@ export default function StudioPage({ active, request }) {
     }
   }
 
-  async function exportImage(type, extension) {
+  async function exportDesign() {
+    const fmt = EXPORT_FORMATS[exportFormat] || EXPORT_FORMATS.png;
     setBusy('Exporting…');
     try {
-      const blob = await renderToBlob(design, await loadImages(design), { type });
+      const blob = fmt.ext === 'svg'
+        ? renderToSvgBlob(design, await loadImageDataUrls(design))
+        : await renderToBlob(design, await loadImages(design), {
+            type: fmt.mime,
+            quality: fmt.lossy ? exportQuality / 100 : undefined,
+          });
       const name = design.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'design';
-      downloadBlob(blob, `${name}.${extension}`);
-      try {
-        await api.upload(new File([blob], `${name}.${extension}`, { type }), 'export');
-        setLibraryVersion((v) => v + 1);
-        note('Downloaded and saved to your gallery');
-      } catch (err) {
-        fail(new Error(`Downloaded, but not saved to gallery: ${err.message}`));
+      downloadBlob(blob, `${name}.${fmt.ext}`);
+      if (fmt.saveToGallery) {
+        try {
+          await api.upload(new File([blob], `${name}.${fmt.ext}`, { type: fmt.mime }), 'export');
+          setLibraryVersion((v) => v + 1);
+          note(`Exported ${fmt.label} and saved to your gallery`);
+        } catch (err) {
+          fail(new Error(`Downloaded, but not saved to gallery: ${err.message}`));
+        }
+      } else {
+        note(`Exported ${fmt.label}`);
       }
     } catch (err) {
       fail(err);
@@ -211,7 +256,8 @@ export default function StudioPage({ active, request }) {
         e.preventDefault();
         removeSelected();
       } else if (key === 'escape') {
-        if (inTextInput) target.blur();
+        if (compareOpen) setCompareOpen(false);
+        else if (inTextInput) target.blur();
         else setSelectedId(null);
       } else if (key.startsWith('arrow') && selectedId) {
         if (inAnyInput || selected?.locked) return;
@@ -242,8 +288,34 @@ export default function StudioPage({ active, request }) {
             onClick={() => { change((d) => ({ ...d, elements: [] })); setSelectedId(null); }}>Clear</button>
           <div className="spacer" />
           <button onClick={save} disabled={Boolean(busy)}>Save{dirty ? ' •' : ''}</button>
-          <button className="primary" onClick={() => exportImage('image/png', 'png')} disabled={Boolean(busy)}>Export PNG</button>
-          <button onClick={() => exportImage('image/jpeg', 'jpg')} disabled={Boolean(busy)}>JPG</button>
+          <div className="export-controls">
+            <select
+              aria-label="Export format"
+              value={exportFormat}
+              onChange={(e) => setExportFormat(e.target.value)}
+            >
+              {Object.entries(EXPORT_FORMATS).map(([key, fmt]) => (
+                <option key={key} value={key}>{fmt.label}</option>
+              ))}
+            </select>
+            {EXPORT_FORMATS[exportFormat]?.lossy && (
+              <label className="quality-control" title="Export quality">
+                <span>{exportQuality}%</span>
+                <input
+                  type="range"
+                  aria-label="Export quality"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={exportQuality}
+                  onChange={(e) => setExportQuality(Number(e.target.value))}
+                />
+              </label>
+            )}
+            <button className="primary" onClick={exportDesign} disabled={Boolean(busy)}>
+              Export {EXPORT_FORMATS[exportFormat]?.label}
+            </button>
+          </div>
         </div>
         <div className={`status ${message.error ? 'error' : ''}`} role="status">{busy || message.text}</div>
         <CanvasStage design={design} images={images} selectedId={selectedId} onSelect={setSelectedId} dispatch={dispatch} />
@@ -258,11 +330,15 @@ export default function StudioPage({ active, request }) {
         credits={user.credits}
         remove={removeSelected}
         editImage={editImage}
+        setAsBackground={(assetId) => change((d) => ({ ...d, backgroundAssetId: assetId }))}
+        canCompare={Boolean(compare && selected && compare.afterAssetId === selected.assetId)}
+        onCompare={() => setCompareOpen(true)}
         toggleLayer={(id, patch) => change(patchElement(id, (e) => ({ ...e, ...patch })))}
         reorderLayer={(draggedId, targetId, placeAbove) => change(reorderLayer(draggedId, targetId, placeAbove))}
         update={(patch) => change(patchElement(selectedId, (e) => fitText({ ...e, ...patch })), `${selectedId}:${Object.keys(patch)}`)}
         layer={(direction) => change(moveLayer(selectedId, direction))}
       />
+      {compareOpen && <BeforeAfterModal compare={compare} onClose={() => setCompareOpen(false)} />}
     </div>
   );
 }

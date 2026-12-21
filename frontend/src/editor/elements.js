@@ -8,8 +8,19 @@ export const PRESETS = [
 export const FONTS = ['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana', 'Trebuchet MS', 'Impact'];
 export const SHAPES = ['rect', 'ellipse', 'triangle', 'star'];
 
+export const GRADIENT_PRESETS = [
+  { label: 'Purple', value: 'linear-gradient(135deg, #6c4cf1, #ff7eb3)' },
+  { label: 'Sunset', value: 'linear-gradient(135deg, #ff6b6b, #ffd93d)' },
+  { label: 'Ocean', value: 'linear-gradient(135deg, #2193b0, #6dd5ed)' },
+  { label: 'Mint', value: 'linear-gradient(135deg, #11998e, #38ef7d)' },
+  { label: 'Peach', value: 'linear-gradient(135deg, #f6d365, #fda085)' },
+  { label: 'Midnight', value: 'linear-gradient(135deg, #0f2027, #2c5364)' },
+  { label: 'Berry', value: 'linear-gradient(135deg, #8e2de2, #4a00e0)' },
+  { label: 'Clean', value: 'linear-gradient(135deg, #f5f7fa, #c3cfe2)' },
+];
+
 export const blankDesign = (width = 1080, height = 1080) => ({
-  id: null, name: 'Untitled design', width, height, background: '#ffffff', elements: [],
+  id: null, name: 'Untitled design', width, height, background: '#ffffff', backgroundAssetId: null, elements: [],
 });
 
 const base = (design, width, height) => ({
@@ -32,6 +43,15 @@ export const DEFAULT_FILTERS = {
   grayscale: 0,
 };
 
+export const DEFAULT_CROP = {
+  cropShape: 'none',
+  cropRadius: 12,
+  cropTop: 0,
+  cropRight: 0,
+  cropBottom: 0,
+  cropLeft: 0,
+};
+
 export function imageElement(design, asset) {
   const scale = Math.min((design.width * 0.8) / asset.width, (design.height * 0.8) / asset.height);
   return {
@@ -39,6 +59,7 @@ export function imageElement(design, asset) {
     type: 'image',
     assetId: asset.id,
     ...DEFAULT_FILTERS,
+    ...DEFAULT_CROP,
   };
 }
 
