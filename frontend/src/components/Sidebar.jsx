@@ -13,14 +13,17 @@ function Thumb({ asset, onClick, onSetBg }) {
         {url && <img src={url} alt={asset.prompt || asset.kind} />}
       </button>
       {onSetBg && (
-        <button
-          type="button"
-          className="thumb-bg-btn"
-          title="Use as canvas background"
-          onClick={onSetBg}
-        >
-          BG
-        </button>
+        <span className="thumb-bg-wrap">
+          <button
+            type="button"
+            className="thumb-bg-btn"
+            aria-label="Use as FrameLab AI background"
+            onClick={onSetBg}
+          >
+            BG
+          </button>
+          <span className="thumb-bg-tip" aria-hidden="true">Use as FrameLab AI background</span>
+        </span>
       )}
     </div>
   );
