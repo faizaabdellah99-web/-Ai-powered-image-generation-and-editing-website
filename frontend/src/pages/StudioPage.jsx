@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { downloadBlob, loadAsset } from '../assetCache.js';
@@ -6,7 +6,7 @@ import CanvasStage from '../components/CanvasStage.jsx';
 import Sidebar from '../components/Sidebar.jsx';
 import PropertiesPanel from '../components/PropertiesPanel.jsx';
 import BeforeAfterModal from '../components/BeforeAfterModal.jsx';
-import { blankDesign, imageElement } from '../editor/elements.js';
+import { DEFAULT_TITLE, blankDesign, imageElement, isDefaultTitle, titleFromFilename, titleFromPrompt } from '../editor/elements.js';
 import { fitText, renderToBlob, renderToSvgBlob } from '../editor/draw.js';
 import { historyReducer, initHistory, moveLayer, patchElement, reorderLayer } from '../editor/history.js';
 
@@ -55,20 +55,34 @@ export default function StudioPage({ active, request }) {
   const [message, setMessage] = useState({ text: '', error: false });
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [saved, setSaved] = useState(design);
+  const [justSaved, setJustSaved] = useState(false);
   const [compare, setCompare] = useState(null);
   const [compareOpen, setCompareOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState('png');
   const [exportQuality, setExportQuality] = useState(92);
+  // Eraser tool state
+  const [eraserActive, setEraserActive] = useState(false);
+  const [eraserSize, setEraserSize] = useState(40);
+  const [eraserHardness, setEraserHardness] = useState(0.7);
   const dirty = design !== saved;
   const handledRequest = useRef(null);
   const failedAssets = useRef(new Set());
   const latest = useRef(design);
   latest.current = design;
+  const userRenamedRef = useRef(false);
+  const firstTitleHintRef = useRef('');
 
   const selected = design.elements.find((e) => e.id === selectedId);
-  const change = useCallback((update, tag) => dispatch({ type: 'change', update, tag, at: Date.now() }), []);
+  const change = useCallback((update, tag) => {
+    setJustSaved(false);
+    dispatch({ type: 'change', update, tag, at: Date.now() });
+  }, []);
   const fail = (err) => setMessage({ text: err.message, error: true });
   const note = (text) => setMessage({ text, error: false });
+
+  useEffect(() => {
+    if (dirty && justSaved) setJustSaved(false);
+  }, [dirty, justSaved]);
 
   // Fetch any images the design references (elements + background image) that aren't loaded yet.
   useEffect(() => {
@@ -78,7 +92,7 @@ export default function StudioPage({ active, request }) {
         ({ image }) => setImages((m) => (m.has(assetId) ? m : new Map(m).set(assetId, image))),
         () => {
           failedAssets.current.add(assetId);
-          setMessage({ text: 'An image in this design could not be loaded (was it deleted?)', error: true });
+          setMessage({ text: "Missing an image from this design. It may have been deleted.", error: true });
         }
       );
     }
@@ -91,18 +105,36 @@ export default function StudioPage({ active, request }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const addElement = useCallback((factory) => {
-    const id = crypto.randomUUID();
-    change((d) => ({ ...d, elements: [...d.elements, { ...factory(d), id }] }));
-    setSelectedId(id);
-  }, [change]);
+  const applyAutoTitle = useCallback((d, candidate) => {
+    if (!candidate) return d;
+    if (!firstTitleHintRef.current) firstTitleHintRef.current = candidate;
+    if (userRenamedRef.current || !isDefaultTitle(d.name)) return d;
+    return { ...d, name: candidate };
+  }, []);
 
-  const confirmDiscard = () => !dirty || window.confirm('Discard unsaved changes to the current design?');
+  const addElement = useCallback((factory, autoTitle) => {
+    const id = crypto.randomUUID();
+    change((d) => {
+      const withEl = { ...d, elements: [...d.elements, { ...factory(d), id }] };
+      return applyAutoTitle(withEl, autoTitle);
+    });
+    setSelectedId(id);
+  }, [change, applyAutoTitle]);
+
+  const renameDesign = (value) => {
+    userRenamedRef.current = value.trim().length > 0;
+    change((d) => ({ ...d, name: value }), 'name');
+  };
+
+  const confirmDiscard = () => !dirty || window.confirm('Discard your unsaved changes?');
 
   function open(next) {
     failedAssets.current.clear();
+    userRenamedRef.current = !isDefaultTitle(next.name);
+    firstTitleHintRef.current = '';
     setCompare(null);
     setCompareOpen(false);
+    setJustSaved(false);
     dispatch({ type: 'load', design: next });
     setSaved(next);
     setSelectedId(null);
@@ -113,14 +145,15 @@ export default function StudioPage({ active, request }) {
   useEffect(() => {
     if (!request || handledRequest.current === request.nonce) return;
     handledRequest.current = request.nonce;
-    if (request.type === 'addAsset') addElement((d) => imageElement(d, request.payload));
-    else if (confirmDiscard()) {
+    if (request.type === 'addAsset') {
+      const hint = request.payload.prompt ? titleFromPrompt(request.payload.prompt) : '';
+      addElement((d) => imageElement(d, request.payload), hint);
+    } else if (confirmDiscard()) {
       api.design(request.payload).then((r) => open(r.design), fail);
     }
   }, [request]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function runAi(label, call, apply) {
-    // Clear any previous error/success message before each new attempt.
     setMessage({ text: '', error: false });
     setBusy(label);
     try {
@@ -128,34 +161,22 @@ export default function StudioPage({ active, request }) {
       setCredits(credits);
       apply(asset);
       setLibraryVersion((v) => v + 1);
-      note('Done. Saved to your library.');
+      note('Saved to your library.');
     } catch (err) {
-      // Re-sync credits from error payload if the backend included them
-      // (e.g. 402 out-of-credits carries the real current balance).
       if (typeof err.credits === 'number') setCredits(err.credits);
-      // 501 / 503 — service not configured or offline: plain info, not red.
-      if (err.status === 501 || err.status === 503) {
-        setMessage({ text: err.message, error: false });
-      } else if (err.status === 409) {
-        // 409 — credit lock stuck from a previous timed-out request.
-        // Point the user to the "Unlock credits" button in the top bar.
-        setMessage({
-          text: err.message + ' Use the "Unlock credits" button in the top bar to clear the lock.',
-          error: true,
-        });
+      if (err.status === 503 || err.status === 504) {
+        setMessage({ text: err.message, error: false, retryable: true });
       } else {
         fail(err);
       }
     } finally {
-      // Always release the busy lock — no matter what happened.
       setBusy('');
     }
   }
-
   function editImage(operation) {
     if (!selected || selected.locked) return;
     const { id, assetId: beforeAssetId } = selected;
-    const label = operation === 'upscale' ? 'Upscaling…' : 'Removing background…';
+    const label = operation === 'upscale' ? 'Upscaling...' : 'Removing background';
     runAi(label, () => api[operation](beforeAssetId), (asset) => {
       change(patchElement(id, (e) => ({ ...e, assetId: asset.id, height: (e.width * asset.height) / asset.width })));
       setCompare({ beforeAssetId, afterAssetId: asset.id, operation, elementId: id });
@@ -163,11 +184,63 @@ export default function StudioPage({ active, request }) {
     });
   }
 
+  // Apply eraser strokes to the selected image, upload the result as a new
+  // asset, and patch the element's assetId so undo/redo works normally.
+  async function applyErase(circles) {
+    if (!selected || selected.type !== 'image') return;
+    const elementId = selected.id;
+    setBusy('Erasing...');
+    setMessage({ text: '', error: false });
+    try {
+      const { image } = await loadAsset(selected.assetId);
+
+      // Render the original image into an offscreen canvas at natural resolution.
+      const oc = document.createElement('canvas');
+      oc.width  = image.naturalWidth;
+      oc.height = image.naturalHeight;
+      const octx = oc.getContext('2d');
+      octx.drawImage(image, 0, 0);
+
+      // Burn each circle as destination-out (transparent hole).
+      octx.globalCompositeOperation = 'destination-out';
+      for (const { imgX, imgY, imgR } of circles) {
+        const grad = octx.createRadialGradient(imgX, imgY, 0, imgX, imgY, imgR);
+        grad.addColorStop(eraserHardness, 'rgba(0,0,0,1)');
+        grad.addColorStop(1,              'rgba(0,0,0,0)');
+        octx.fillStyle = grad;
+        octx.beginPath();
+        octx.arc(imgX, imgY, imgR, 0, Math.PI * 2);
+        octx.fill();
+      }
+      octx.globalCompositeOperation = 'source-over';
+
+      // Export as PNG to preserve transparency.
+      const erasedBlob = await new Promise((res, rej) =>
+        oc.toBlob((b) => (b ? res(b) : rej(new Error('Export failed'))), 'image/png'),
+      );
+      const file = new File([erasedBlob], 'erased.png', { type: 'image/png' });
+      const { asset } = await api.upload(file, 'upload');
+
+      // Load the new asset into the images map before patching so the canvas
+      // redraws immediately without a flicker.
+      const { image: newImage } = await loadAsset(asset.id);
+      setImages((m) => new Map(m).set(asset.id, newImage));
+
+      // Single undo step for the stroke.
+      change(patchElement(elementId, (e) => ({ ...e, assetId: asset.id })));
+      setLibraryVersion((v) => v + 1);
+      note('Erased. Press Ctrl+Z to undo.');
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function upload(file) {
-    setBusy('Uploading…');
     try {
       const { asset } = await api.upload(file);
-      addElement((d) => imageElement(d, asset));
+      addElement((d) => imageElement(d, asset), titleFromFilename(file.name));
       setLibraryVersion((v) => v + 1);
       note('');
     } catch (err) {
@@ -178,8 +251,18 @@ export default function StudioPage({ active, request }) {
   }
 
   async function save() {
-    setBusy('Saving…');
-    const snapshot = design;
+    setBusy('Saving...');
+    setJustSaved(false);
+    let snapshot = latest.current;
+    const trimmed = snapshot.name.trim();
+    const resolvedName = isDefaultTitle(trimmed)
+      ? (firstTitleHintRef.current || DEFAULT_TITLE)
+      : trimmed;
+    if (resolvedName !== snapshot.name) {
+      snapshot = { ...snapshot, name: resolvedName };
+      latest.current = snapshot;
+      dispatch({ type: 'saved', design: snapshot });
+    }
     try {
       const thumb = await renderToBlob(snapshot, await loadImages(snapshot), {
         type: 'image/jpeg', scale: 320 / Math.max(snapshot.width, snapshot.height),
@@ -191,11 +274,11 @@ export default function StudioPage({ active, request }) {
         const next = { ...snapshot, id: result.design.id };
         dispatch({ type: 'saved', design: next });
         setSaved(next);
+        setJustSaved(true);
       } else {
-        // Edited while saving: keep the edits, just remember the id.
         dispatch({ type: 'saved', design: { ...latest.current, id: result.design.id } });
       }
-      note('Design saved');
+      note('Saved.');
     } catch (err) {
       fail(err);
     } finally {
@@ -205,7 +288,7 @@ export default function StudioPage({ active, request }) {
 
   async function exportDesign() {
     const fmt = EXPORT_FORMATS[exportFormat] || EXPORT_FORMATS.png;
-    setBusy('Exporting…');
+    setBusy('Exporting...');
     try {
       const blob = fmt.ext === 'svg'
         ? renderToSvgBlob(design, await loadImageDataUrls(design))
@@ -219,9 +302,9 @@ export default function StudioPage({ active, request }) {
         try {
           await api.upload(new File([blob], `${name}.${fmt.ext}`, { type: fmt.mime }), 'export');
           setLibraryVersion((v) => v + 1);
-          note(`Exported ${fmt.label} and saved to your gallery`);
+          note(`Exported ${fmt.label} and saved to gallery.`);
         } catch (err) {
-          fail(new Error(`Downloaded, but not saved to gallery: ${err.message}`));
+          fail(new Error(`Downloaded, but couldn't save to gallery: ${err.message}`));
         }
       } else {
         note(`Exported ${fmt.label}`);
@@ -257,6 +340,7 @@ export default function StudioPage({ active, request }) {
         removeSelected();
       } else if (key === 'escape') {
         if (compareOpen) setCompareOpen(false);
+        else if (eraserActive) setEraserActive(false);
         else if (inTextInput) target.blur();
         else setSelectedId(null);
       } else if (key.startsWith('arrow') && selectedId) {
@@ -276,18 +360,37 @@ export default function StudioPage({ active, request }) {
   return (
     <div className="studio" hidden={!active}>
       <Sidebar {...sidebarProps} design={design} newDesign={newDesign} runAi={runAi} upload={upload}
-        busy={busy} credits={user.credits} libraryVersion={libraryVersion} />
+        busy={busy} credits={user.credits} libraryVersion={libraryVersion} userId={user.id} />
 
       <main className="workspace">
         <div className="toolbar">
-          <input aria-label="Design name" value={design.name} maxLength={100}
-            onChange={(e) => change((d) => ({ ...d, name: e.target.value }), 'name')} />
+          <input
+            className="title-input"
+            aria-label="Design name"
+            placeholder={DEFAULT_TITLE}
+            value={design.name}
+            maxLength={100}
+            onChange={(e) => renameDesign(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+                if (dirty && !busy) save();
+              }
+            }}
+          />
           <button onClick={() => dispatch({ type: 'undo' })} disabled={!history.past.length}>Undo</button>
           <button onClick={() => dispatch({ type: 'redo' })} disabled={!history.future.length}>Redo</button>
           <button disabled={!design.elements.length}
             onClick={() => { change((d) => ({ ...d, elements: [] })); setSelectedId(null); }}>Clear</button>
           <div className="spacer" />
-          <button onClick={save} disabled={Boolean(busy)}>Save{dirty ? ' •' : ''}</button>
+          <button
+            className={justSaved && !dirty ? 'save-btn saved' : 'save-btn'}
+            onClick={save}
+            disabled={Boolean(busy)}
+          >
+            {busy === 'Saving...' ? 'Saving...' : dirty ? 'Save *' : justSaved ? 'Saved' : 'Save'}
+          </button>
           <div className="export-controls">
             <select
               aria-label="Export format"
@@ -317,8 +420,34 @@ export default function StudioPage({ active, request }) {
             </button>
           </div>
         </div>
-        <div className={`status ${message.error ? 'error' : ''}`} role="status">{busy || message.text}</div>
-        <CanvasStage design={design} images={images} selectedId={selectedId} onSelect={setSelectedId} dispatch={dispatch} />
+        <div
+          className={`status ${message.error ? 'error' : message.retryable ? 'rembg-offline' : ''}`}
+          role="status"
+        >
+          {busy || message.text}
+          {message.retryable && !busy && (
+            <button
+              type="button"
+              className="retry-btn"
+              onClick={() => { setMessage({ text: '', error: false }); editImage('removeBackground'); }}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+        <CanvasStage
+          design={design}
+          images={images}
+          selectedId={selectedId}
+          onSelect={(id) => { setEraserActive(false); setSelectedId(id); }}
+          dispatch={dispatch}
+          eraserEl={eraserActive && selected?.type === 'image' ? selected : null}
+          eraserImage={eraserActive && selected ? images.get(selected.assetId) ?? null : null}
+          eraserSize={eraserSize}
+          eraserHardness={eraserHardness}
+          onEraseDone={applyErase}
+          onEraserCancel={() => setEraserActive(false)}
+        />
       </main>
 
       <PropertiesPanel
@@ -337,6 +466,12 @@ export default function StudioPage({ active, request }) {
         reorderLayer={(draggedId, targetId, placeAbove) => change(reorderLayer(draggedId, targetId, placeAbove))}
         update={(patch) => change(patchElement(selectedId, (e) => fitText({ ...e, ...patch })), `${selectedId}:${Object.keys(patch)}`)}
         layer={(direction) => change(moveLayer(selectedId, direction))}
+        eraserActive={eraserActive}
+        eraserSize={eraserSize}
+        eraserHardness={eraserHardness}
+        onEraserToggle={() => setEraserActive((v) => !v)}
+        onEraserSize={setEraserSize}
+        onEraserHardness={setEraserHardness}
       />
       {compareOpen && <BeforeAfterModal compare={compare} onClose={() => setCompareOpen(false)} />}
     </div>

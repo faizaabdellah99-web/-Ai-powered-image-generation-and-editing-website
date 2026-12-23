@@ -13,6 +13,6 @@ export async function normalizeImage(buffer) {
     const { data, info } = await image.rotate().toFormat(meta.format).toBuffer({ resolveWithObject: true });
     return { buffer: data, mimeType: `image/${info.format}`, width: info.width, height: info.height };
   } catch {
-    throw new HttpError(400, 'Please provide a valid PNG, JPEG or WebP image (max 40 megapixels)');
+    throw new HttpError(400, 'Upload a PNG, JPEG, or WebP image (under 40 megapixels).');
   }
 }

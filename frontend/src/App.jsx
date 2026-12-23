@@ -29,8 +29,8 @@ export default function App() {
     window.location.hash = '#/studio';
   }, []);
 
-  if (loading) return <p className="center">Loading…</p>;
-  if (!user) return <AuthPage />; // every app screen is behind this gate
+  if (loading) return <p className="center">Loading...</p>;
+  if (!user) return <AuthPage />;
 
   return (
     <div className="app">

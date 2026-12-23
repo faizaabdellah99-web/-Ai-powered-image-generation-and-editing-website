@@ -8,15 +8,15 @@ export const signToken = (userId) =>
 
 export async function requireAuth(req, res, next) {
   const [scheme, token] = (req.headers.authorization || '').split(' ');
-  if (scheme !== 'Bearer' || !token) throw new HttpError(401, 'Please log in');
+  if (scheme !== 'Bearer' || !token) throw new HttpError(401, 'Log in to continue.');
   let payload;
   try {
     payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
   } catch {
-    throw new HttpError(401, 'Session expired, please log in again');
+    throw new HttpError(401, 'Your session expired. Log in again.');
   }
   const user = await User.findById(payload.sub);
-  if (!user) throw new HttpError(401, 'Account not found');
+  if (!user) throw new HttpError(401, "We couldn't find that account.");
   req.user = user;
   next();
 }

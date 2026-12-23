@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAssetUrl } from '../assetCache.js';
-import { GRADIENT_PRESETS, PRESETS, SHAPES, imageElement, shapeElement, textElement } from '../editor/elements.js';
-import { fitText } from '../editor/draw.js';
-import { parseLinearGradient } from '../editor/draw.js';
+import { GRADIENT_PRESETS, PRESETS, SHAPES, imageElement, shapeElement, textElement, titleFromPrompt } from '../editor/elements.js';
+import { fitText, parseLinearGradient } from '../editor/draw.js';
+
+const VISIBLE_PROMPTS = 8;
+
+function readClearedAt(key) {
+  try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
+}
+
+function writeClearedAt(key, value) {
+  try { localStorage.setItem(key, String(value)); } catch { /* ignore */ }
+}
 
 function Thumb({ asset, onClick, onSetBg }) {
   const url = useAssetUrl(asset.id);
@@ -34,7 +43,7 @@ function HistoryThumb({ assetId }) {
   return <span className="history-thumb">{url && <img src={url} alt="" />}</span>;
 }
 
-export default function Sidebar({ design, addElement, change, newDesign, runAi, upload, busy, credits, libraryVersion }) {
+export default function Sidebar({ design, addElement, change, newDesign, runAi, upload, busy, credits, libraryVersion, userId }) {
   const [tab, setTab] = useState('design');
   const [bgMode, setBgMode] = useState('solid');
   const [prompt, setPrompt] = useState('');
@@ -42,6 +51,10 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
   const [size, setSize] = useState({ width: 800, height: 800 });
   const [assets, setAssets] = useState([]);
   const [promptAssets, setPromptAssets] = useState([]);
+  const [promptFilter, setPromptFilter] = useState('');
+  const [showAllPrompts, setShowAllPrompts] = useState(false);
+  const clearedKey = `framelab.promptsClearedAt.${userId || 'anon'}`;
+  const [clearedAt, setClearedAt] = useState(() => readClearedAt(clearedKey));
   const [error, setError] = useState('');
   const promptRef = useRef(null);
 
@@ -65,14 +78,31 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
     const seen = new Set();
     const list = [];
     for (const a of promptAssets) {
+      if (clearedAt && a.createdAt && new Date(a.createdAt).getTime() <= clearedAt) continue;
       const p = a.prompt?.trim();
       if (!p || seen.has(p)) continue;
       seen.add(p);
       list.push({ id: a.id, prompt: p });
-      if (list.length >= 15) break;
     }
     return list;
-  }, [promptAssets]);
+  }, [promptAssets, clearedAt]);
+
+  const filteredPrompts = useMemo(() => {
+    const q = promptFilter.trim().toLowerCase();
+    if (!q) return promptHistory;
+    return promptHistory.filter((item) => item.prompt.toLowerCase().includes(q));
+  }, [promptHistory, promptFilter]);
+
+  const visiblePrompts = showAllPrompts ? filteredPrompts : filteredPrompts.slice(0, VISIBLE_PROMPTS);
+  const hiddenCount = Math.max(0, filteredPrompts.length - VISIBLE_PROMPTS);
+
+  function clearPromptHistory() {
+    const now = Date.now();
+    writeClearedAt(clearedKey, now);
+    setClearedAt(now);
+    setPromptFilter('');
+    setShowAllPrompts(false);
+  }
 
   const grad = parseLinearGradient(design.background) || { angle: 135, from: '#6c4cf1', to: '#ff7eb3' };
   const setGradient = (patch) => {
@@ -85,8 +115,9 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
 
   async function generate(e) {
     e.preventDefault();
-    await runAi('Generating image…', () => api.generate({ prompt, aspectRatio }), (asset) =>
-      addElement((d) => imageElement(d, asset)));
+    const currentPrompt = prompt;
+    await runAi('Generating...', () => api.generate({ prompt: currentPrompt, aspectRatio }), (asset) =>
+      addElement((d) => imageElement(d, asset), titleFromPrompt(currentPrompt)));
   }
 
   const validCustom = [size.width, size.height].every((n) => n >= 100 && n <= 4000);
@@ -211,7 +242,7 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
                   Remove background image
                 </button>
               )}
-              {!assets.length && <p className="muted small-note">Upload or generate an image first to set it behind your design.</p>}
+              {!assets.length && <p className="muted small-note">Upload or generate an image first.</p>}
               <div className="thumbs">
                 {assets.slice(0, 12).map((a) => (
                   <Thumb
@@ -255,7 +286,7 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
               ref={promptRef}
               rows={4}
               maxLength={1000}
-              placeholder="A cozy coffee shop poster illustration…"
+              placeholder="A cozy coffee shop poster illustration..."
               aria-label="Prompt"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
@@ -266,34 +297,64 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
               </select>
             </label>
             <button className="primary" disabled={Boolean(busy) || !prompt.trim() || credits < 1}>Generate (1 credit)</button>
-            {credits < 1 && <p className="error small-note">You are out of credits — click &ldquo;+10 demo credits&rdquo; in the top bar.</p>}
-            <p className="info-note">
-              Free Pollinations.ai images may include a provider watermark. Use the <b>Crop</b> tool on the canvas to trim edges if needed.
-            </p>
+            {credits < 1 && <p className="error small-note">No credits left. Grab &ldquo;+10 demo credits&rdquo; above.</p>}
           </form>
 
-          <h3>Prompt history</h3>
+          <div className="section-head prompt-head">
+            <h3>Prompt history</h3>
+            {promptHistory.length > 0 && (
+              <button type="button" className="link mini-link" onClick={clearPromptHistory}>
+                Clear
+              </button>
+            )}
+          </div>
           {!promptHistory.length ? (
-            <p className="muted small-note">Prompts you generate appear here so you can reuse them anytime.</p>
+            <p className="muted small-note">Past prompts show up here.</p>
           ) : (
-            <ul className="prompt-history">
-              {promptHistory.map((item) => (
-                <li key={item.id} className="prompt-item">
-                  <HistoryThumb assetId={item.id} />
-                  <span className="prompt-text" title={item.prompt}>{item.prompt}</span>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => {
-                      setPrompt(item.prompt);
-                      promptRef.current?.focus();
-                    }}
-                  >
-                    Reuse
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <input
+                type="search"
+                className="prompt-filter"
+                placeholder="Filter prompts..."
+                aria-label="Filter prompts"
+                value={promptFilter}
+                onChange={(e) => {
+                  setPromptFilter(e.target.value);
+                  setShowAllPrompts(false);
+                }}
+              />
+              {!filteredPrompts.length ? (
+                <p className="muted small-note">No prompts match &ldquo;{promptFilter.trim()}&rdquo;.</p>
+              ) : (
+                <ul className="prompt-history">
+                  {visiblePrompts.map((item) => (
+                    <li key={item.id} className="prompt-item">
+                      <HistoryThumb assetId={item.id} />
+                      <span className="prompt-text" title={item.prompt}>{item.prompt}</span>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => {
+                          setPrompt(item.prompt);
+                          promptRef.current?.focus();
+                        }}
+                      >
+                        Reuse
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  className="link mini-link prompt-toggle"
+                  onClick={() => setShowAllPrompts((v) => !v)}
+                >
+                  {showAllPrompts ? 'Show less' : `Show all (${filteredPrompts.length})`}
+                </button>
+              )}
+            </>
           )}
         </>
       )}
@@ -301,13 +362,13 @@ export default function Sidebar({ design, addElement, change, newDesign, runAi, 
       {tab === 'library' && (
         <>
           {error && <p className="error">{error}</p>}
-          {!assets.length && !error && <p className="muted">Your uploads and AI images appear here.</p>}
+          {!assets.length && !error && <p className="muted">Nothing here yet.</p>}
           <div className="thumbs">
             {assets.map((a) => (
               <Thumb
                 key={a.id}
                 asset={a}
-                onClick={() => addElement((d) => imageElement(d, a))}
+                onClick={() => addElement((d) => imageElement(d, a), a.prompt ? titleFromPrompt(a.prompt) : '')}
                 onSetBg={() => change((d) => ({ ...d, backgroundAssetId: a.id }))}
               />
             ))}

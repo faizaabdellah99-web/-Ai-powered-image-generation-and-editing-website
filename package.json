@@ -2,7 +2,7 @@
   "name": "framelab-ai",
   "version": "0.1.0",
   "private": true,
-  "description": "FrameLab AI — design studio with Pollinations.ai generation and local rembg background removal.",
+  "description": "FrameLab AI: web image editor with image generation, background removal, and upscaling.",
   "scripts": {
     "dev": "concurrently --names \"backend,frontend\" --prefix-colors \"cyan,magenta\" \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
     "build": "npm run build --prefix frontend",

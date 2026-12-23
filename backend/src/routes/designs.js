@@ -18,14 +18,14 @@ const FIELDS = [
 function readDesign(body = {}) {
   const { name, width, height, background, backgroundAssetId, elements, thumbnail } = body;
   const validSize = (n) => Number.isFinite(n) && n >= 100 && n <= 4000;
-  if (!validSize(width) || !validSize(height)) throw new HttpError(400, 'Canvas size must be 100 to 4000 px');
-  if (!Array.isArray(elements) || elements.length > 200) throw new HttpError(400, 'Invalid elements (max 200)');
+  if (!validSize(width) || !validSize(height)) throw new HttpError(400, 'Canvas size must be between 100 and 4000 px.');
+  if (!Array.isArray(elements) || elements.length > 200) throw new HttpError(400, 'Too many layers on the canvas (max 200).');
   const clean = elements.map((el) => {
-    if (!el || !['image', 'text', 'shape'].includes(el.type)) throw new HttpError(400, 'Invalid element');
+    if (!el || !['image', 'text', 'shape'].includes(el.type)) throw new HttpError(400, "One of the layers isn't valid.");
     return Object.fromEntries(FIELDS.filter((f) => ['string', 'number', 'boolean'].includes(typeof el[f])).map((f) => [f, el[f]]));
   });
   return {
-    name: (typeof name === 'string' && name.trim().slice(0, 100)) || 'Untitled design',
+    name: (typeof name === 'string' && name.trim().slice(0, 100)) || 'Untitled',
     width, height,
     background: typeof background === 'string' ? background.slice(0, 200) : '#ffffff',
     backgroundAssetId: isObjectId(backgroundAssetId) ? backgroundAssetId : null,

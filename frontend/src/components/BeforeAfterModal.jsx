@@ -10,7 +10,7 @@ export default function BeforeAfterModal({ compare, onClose }) {
 
   if (!compare) return null;
 
-  const title = compare.operation === 'upscale' ? 'Upscale — Before / After' : 'Background Removal — Before / After';
+  const title = compare.operation === 'upscale' ? 'Before & After (Upscale)' : 'Before & After';
 
   function updateFromPointer(clientX) {
     const rect = boxRef.current?.getBoundingClientRect();

@@ -3,8 +3,14 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { downloadAsset, evictAsset, useAssetUrl } from '../assetCache.js';
 
-const FILTERS = [['', 'All images'], ['generated', 'Generated'], ['bg-removed', 'Cut-outs'],
-  ['upscaled', 'Upscaled'], ['upload', 'Uploads'], ['export', 'Exports']];
+const FILTERS = [
+  ['', 'All images'],
+  ['generated', 'Generated'],
+  ['bg-removed', 'Cut-outs'],
+  ['upscaled', 'Upscaled'],
+  ['upload', 'Uploads'],
+  ['export', 'Exports'],
+];
 
 function AssetCard({ asset, busy, credits, sendToStudio, edit, remove, onError }) {
   const url = useAssetUrl(asset.id);
@@ -12,9 +18,9 @@ function AssetCard({ asset, busy, credits, sendToStudio, edit, remove, onError }
     <article className="card">
       <div className="preview">{url && <img src={url} alt={asset.prompt || asset.kind} />}</div>
       <p title={asset.prompt}>{asset.prompt || asset.kind}</p>
-      <small>{asset.width}×{asset.height} · {asset.kind}</small>
+      <small>{asset.width}&times;{asset.height} &middot; {asset.kind}</small>
       <div className="row">
-        <button onClick={() => sendToStudio('addAsset', asset)}>Use on canvas</button>
+        <button onClick={() => sendToStudio('addAsset', asset)}>Use on FrameLab AI</button>
         <button onClick={() => downloadAsset(asset).catch(onError)}>Download</button>
         <button disabled={busy || credits < 1} onClick={() => edit('removeBackground', asset)}>Remove BG</button>
         <button disabled={busy || credits < 1} onClick={() => edit('upscale', asset)}>Upscale</button>
@@ -33,6 +39,9 @@ export default function GalleryPage({ sendToStudio }) {
   const [designs, setDesigns] = useState([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [rembgOffline, setRembgOffline] = useState(false);
+  const [pendingOp, setPendingOp] = useState(null); // { operation, asset } for Retry
+
   const onError = useCallback((e) => setError(e.message), []);
 
   const load = useCallback(async (nextPage = 1) => {
@@ -49,28 +58,42 @@ export default function GalleryPage({ sendToStudio }) {
   useEffect(() => { load(1); }, [load]);
   useEffect(() => { api.designs().then((r) => setDesigns(r.designs), onError); }, [onError]);
 
-  async function run(label, task) {
+  async function run(label, task, opForRetry) {
     setBusy(label);
     setError('');
+    setRembgOffline(false);
+    setPendingOp(null);
     try {
       await task();
       await load(1);
     } catch (e) {
       if (typeof e.credits === 'number') setCredits(e.credits);
-      const msg = e.status === 409
-        ? `${e.message} Use the "Unlock credits" button in the top bar to clear the lock.`
-        : e.message;
-      setError(msg);
+      if (e.status === 503 || e.status === 504) {
+        setRembgOffline(true);
+        setPendingOp(opForRetry ?? null);
+        setError(e.message);
+      } else {
+        setError(e.message);
+      }
     } finally {
       setBusy('');
     }
   }
+
   const edit = (operation, asset) => run(
-    operation === 'upscale' ? 'Upscaling…' : 'Removing background…',
+    operation === 'upscale' ? 'Upscaling...' : 'Removing background',
     async () => setCredits((await api[operation](asset.id)).credits),
+    { operation, asset },
   );
-  const remove = (asset) => window.confirm('Delete this image? Designs that use it will lose it.')
-    && run('Deleting…', async () => {
+
+  const retryEdit = () => {
+    if (!pendingOp) return;
+    edit(pendingOp.operation, pendingOp.asset);
+  };
+
+  const remove = (asset) =>
+    window.confirm('Delete this image? Any designs using it will lose it.') &&
+    run('Deleting...', async () => {
       await api.deleteAsset(asset.id);
       evictAsset(asset.id);
     });
@@ -87,7 +110,15 @@ export default function GalleryPage({ sendToStudio }) {
 
   return (
     <main className="gallery">
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <div className={rembgOffline ? 'gallery-banner rembg-offline' : 'gallery-banner error'} role="alert">
+          <span>{error}</span>
+          {rembgOffline && !busy && (
+            <button className="retry-btn" onClick={retryEdit}>Retry</button>
+          )}
+        </div>
+      )}
+
       <h2>Saved designs</h2>
       {!designs.length && <p className="muted">Nothing saved yet.</p>}
       <div className="cards">
@@ -95,7 +126,7 @@ export default function GalleryPage({ sendToStudio }) {
           <article className="card" key={d.id}>
             <div className="preview">{d.thumbnail && <img src={d.thumbnail} alt={d.name} />}</div>
             <p>{d.name}</p>
-            <small>{d.width}×{d.height}</small>
+            <small>{d.width}&times;{d.height}</small>
             <div className="row">
               <button onClick={() => sendToStudio('openDesign', d.id)}>Open</button>
               <button className="danger" onClick={() => removeDesign(d)}>Delete</button>
@@ -114,8 +145,16 @@ export default function GalleryPage({ sendToStudio }) {
       {!assets.length && <p className="muted">No images here yet.</p>}
       <div className="cards">
         {assets.map((a) => (
-          <AssetCard key={a.id} asset={a} busy={Boolean(busy)} credits={user.credits} sendToStudio={sendToStudio}
-            edit={edit} remove={remove} onError={onError} />
+          <AssetCard
+            key={a.id}
+            asset={a}
+            busy={Boolean(busy)}
+            credits={user.credits}
+            sendToStudio={sendToStudio}
+            edit={edit}
+            remove={remove}
+            onError={onError}
+          />
         ))}
       </div>
       {hasMore && <button onClick={() => load(page + 1)}>Load more</button>}

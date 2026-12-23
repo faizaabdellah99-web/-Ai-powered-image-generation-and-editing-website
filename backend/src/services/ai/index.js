@@ -1,5 +1,4 @@
-// AI provider: Pollinations.ai for text-to-image (free, no key needed),
-// local rembg HTTP server for background removal, sharp for 2x upscaling.
+// Providers: Pollinations.ai (image generation), local rembg (cut-outs), sharp (2x upscale).
 import * as pollinations from './pollinations.js';
 
 export const ai = pollinations;

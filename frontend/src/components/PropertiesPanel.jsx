@@ -42,6 +42,12 @@ export default function PropertiesPanel({
   onCompare,
   busy,
   credits,
+  eraserActive,
+  eraserSize,
+  eraserHardness,
+  onEraserToggle,
+  onEraserSize,
+  onEraserHardness,
 }) {
   const locked = Boolean(el?.locked);
 
@@ -101,7 +107,7 @@ export default function PropertiesPanel({
             </div>
           </div>
 
-          {locked && <p className="lock-banner">This layer is locked. Unlock it to edit or delete.</p>}
+          {locked && <p className="lock-banner">Layer is locked. Unlock to edit.</p>}
 
           {el.type === 'text' && (
             <section className="prop-group" aria-label="Text formatting">
@@ -219,7 +225,7 @@ export default function PropertiesPanel({
                   type="button"
                   disabled={locked || Boolean(busy) || credits < 1}
                   onClick={() => editImage('removeBackground')}
-                  title="Removes the background from this image (1 credit)"
+                  title="Cut out the background (1 credit)"
                 >
                   Remove background (1 credit)
                 </button>
@@ -227,7 +233,7 @@ export default function PropertiesPanel({
                   type="button"
                   disabled={locked || Boolean(busy) || credits < 1}
                   onClick={() => editImage('upscale')}
-                  title="Doubles the resolution of this image (1 credit)"
+                  title="Double the resolution (1 credit)"
                 >
                   Upscale (1 credit)
                 </button>
@@ -252,8 +258,57 @@ export default function PropertiesPanel({
                   )}
                 </div>
                 {credits < 1 && (
-                  <p className="error small-note">Out of credits — click &ldquo;+10 demo credits&rdquo; in the top bar.</p>
+                  <p className="error small-note">No credits left. Grab &ldquo;+10 demo credits&rdquo; above.</p>
                 )}
+              </section>
+
+              {/* Free eraser tool */}
+              <section className="prop-group eraser-section" aria-label="Eraser tool">
+                <div className="section-head">
+                  <h4>Eraser (Free)</h4>
+                  <button
+                    type="button"
+                    className={`mini-btn${eraserActive ? ' eraser-active' : ''}`}
+                    disabled={locked || Boolean(busy)}
+                    onClick={onEraserToggle}
+                    title={eraserActive ? 'Exit eraser (Esc)' : 'Paint over the image to erase pixels'}
+                  >
+                    {eraserActive ? 'Exit eraser' : 'Erase'}
+                  </button>
+                </div>
+                {eraserActive && (
+                  <p className="info-note small-note">
+                    Brush over what you want gone. Ctrl+Z undoes the last stroke.
+                  </p>
+                )}
+                <label className="slider-row">
+                  <span className="slider-label">
+                    <span>Size</span>
+                    <span className="slider-val">{eraserSize}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={300}
+                    step={5}
+                    value={eraserSize}
+                    onChange={(e) => onEraserSize(Number(e.target.value))}
+                  />
+                </label>
+                <label className="slider-row">
+                  <span className="slider-label">
+                    <span>Hardness</span>
+                    <span className="slider-val">{Math.round(eraserHardness * 100)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={eraserHardness}
+                    onChange={(e) => onEraserHardness(Number(e.target.value))}
+                  />
+                </label>
               </section>
 
               <section className="prop-group" aria-label="Crop and mask">

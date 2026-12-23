@@ -26,7 +26,7 @@ export default function AuthPage() {
     <main className="auth">
       <form onSubmit={submit}>
         <h1>FrameLab AI</h1>
-        <p>{signup ? 'Create an account and get 5 free credits.' : 'Log in to your workspace.'}</p>
+        <p>{signup ? 'Sign up and start with 5 free credits.' : 'Log in to your workspace.'}</p>
         {signup && <label>Name<input {...bind('name')} required maxLength={60} autoComplete="name" /></label>}
         <label>Email<input type="email" {...bind('email')} required autoComplete="email" /></label>
         <label>Password
@@ -34,7 +34,7 @@ export default function AuthPage() {
             autoComplete={signup ? 'new-password' : 'current-password'} />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary" disabled={busy}>{busy ? 'Please wait…' : signup ? 'Sign up' : 'Log in'}</button>
+        <button className="primary" disabled={busy}>{busy ? 'Working...' : signup ? 'Sign up' : 'Log in'}</button>
         <button type="button" className="link" onClick={() => { setMode(signup ? 'login' : 'register'); setError(''); }}>
           {signup ? 'I already have an account' : 'Create a new account'}
         </button>

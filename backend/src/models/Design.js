@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const designSchema = new mongoose.Schema(
   {
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    name: { type: String, default: 'Untitled design', maxlength: 100 },
+    name: { type: String, default: 'Untitled', maxlength: 100 },
     width: { type: Number, required: true, min: 100, max: 4000 },
     height: { type: Number, required: true, min: 100, max: 4000 },
     background: { type: String, default: '#ffffff', maxlength: 200 },

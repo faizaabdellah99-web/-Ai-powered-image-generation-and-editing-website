@@ -12,8 +12,7 @@ try {
 const env = process.env;
 const isProduction = env.NODE_ENV === 'production';
 
-// Minimum rembg timeout: 300 s. Default: 600 s (covers first-run model download
-// + CPU inference on slow hardware). Override with REMBG_TIMEOUT_MS in .env.
+// Default 10 min gives the first-run rembg model download time to finish.
 const REMBG_TIMEOUT_MIN_MS = 300_000;
 const rembgTimeoutRaw = Number(env.REMBG_TIMEOUT_MS);
 const rembgTimeoutMs = Number.isFinite(rembgTimeoutRaw) && rembgTimeoutRaw >= REMBG_TIMEOUT_MIN_MS
@@ -25,8 +24,6 @@ export const config = {
   mongoUri:    env.MONGODB_URI  || 'mongodb://127.0.0.1:27017/canvas-ai',
   jwtSecret:   env.JWT_SECRET   || '',
 
-  // Local rembg HTTP sidecar: POST /api/remove  (https://github.com/danielgatis/rembg)
-  // Start with: rembg s --port 7000 --no-ui
   rembgUrl:        (env.REMBG_URL   || 'http://127.0.0.1:7000').replace(/\/$/, ''),
   rembgModel:       env.REMBG_MODEL || 'u2netp',
   rembgTimeoutMs,

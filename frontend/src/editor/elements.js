@@ -19,8 +19,34 @@ export const GRADIENT_PRESETS = [
   { label: 'Clean', value: 'linear-gradient(135deg, #f5f7fa, #c3cfe2)' },
 ];
 
+export const DEFAULT_TITLE = 'Untitled';
+
+export function isDefaultTitle(name) {
+  const clean = (name || '').trim().toLowerCase();
+  return !clean || clean === 'untitled' || clean === 'untitled design' || /^draft\s*\d*$/.test(clean);
+}
+
+function cleanTitle(raw, maxLen = 42) {
+  const collapsed = String(raw || '').replace(/\s+/g, ' ').replace(/^["'`.,:;!?-]+|["'`.,:;!?-]+$/g, '').trim();
+  if (!collapsed) return '';
+  let cut = collapsed;
+  if (cut.length > maxLen) {
+    cut = cut.slice(0, maxLen).replace(/\s+\S*$/, '').trim() || cut.slice(0, maxLen).trim();
+  }
+  return cut.charAt(0).toUpperCase() + cut.slice(1);
+}
+
+export function titleFromPrompt(prompt) {
+  return cleanTitle(prompt, 42);
+}
+
+export function titleFromFilename(filename) {
+  const base = String(filename || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  return cleanTitle(base, 42);
+}
+
 export const blankDesign = (width = 1080, height = 1080) => ({
-  id: null, name: 'Untitled design', width, height, background: '#ffffff', backgroundAssetId: null, elements: [],
+  id: null, name: DEFAULT_TITLE, width, height, background: '#ffffff', backgroundAssetId: null, elements: [],
 });
 
 const base = (design, width, height) => ({

@@ -1,4 +1,4 @@
-const KEY = 'canvasai.token';
+const KEY = 'framelab.token';
 let token = null;
 try { token = localStorage.getItem(KEY); } catch { /* storage unavailable */ }
 let onUnauthorized = () => {};
@@ -10,18 +10,10 @@ export function setToken(value) {
 }
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
-// Default browser-side fetch timeout for fast routes (generate, upscale).
-// Must exceed the backend socket timeout (30 s) so the backend always has
-// time to respond with a JSON error before the browser aborts.
+// Fast routes (generate, upscale). Slightly above backend socket timeout (30 s).
 const FETCH_TIMEOUT_MS = 32_000;
 
-// Timeout ladder for remove-background (local CPU inference + first-run model download):
-//   rembg fetch abort   REMBG_TIMEOUT_MS (600 s, set in backend .env)
-//   route socket close  REMBG_TIMEOUT_MS + 10 s  = 610 s
-//   browser fetch abort REMBG_TIMEOUT_MS + 20 s  = 620 s  <-- this constant
-//
-// If you change REMBG_TIMEOUT_MS in the backend .env, update this value to
-// match: (REMBG_TIMEOUT_MS + 20_000).
+// Keep this above REMBG_TIMEOUT_MS + 10 s in backend/.env.
 const REMBG_FETCH_TIMEOUT_MS = 620_000;
 
 async function request(path, { method = 'GET', json, form, blob, timeoutMs } = {}) {
@@ -45,7 +37,7 @@ async function request(path, { method = 'GET', json, form, blob, timeoutMs } = {
     clearTimeout(timer);
     const isTimeout = err.name === 'AbortError' || err.name === 'TimeoutError';
     throw Object.assign(
-      new Error(isTimeout ? 'Request timed out - please try again.' : 'Cannot reach the server'),
+      new Error(isTimeout ? 'Taking too long. Try again.' : "Can't reach the server. Check that it's running."),
       { status: isTimeout ? 504 : 0, credits: null },
     );
   }
@@ -53,11 +45,11 @@ async function request(path, { method = 'GET', json, form, blob, timeoutMs } = {
 
   if (res.ok) return blob ? res.blob() : res.json();
 
-  // Parse the error body - it may carry a `credits` field so the UI can re-sync.
+  // Error payloads may include updated credits so the UI stays in sync.
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && token) onUnauthorized();
 
-  const message = data.error || `Request failed (${res.status})`;
+  const message = data.error || `Something went wrong (${res.status})`;
   throw Object.assign(new Error(message), {
     status: res.status,
     credits: typeof data.credits === 'number' ? data.credits : null,
@@ -79,7 +71,6 @@ export const api = {
   topup:            ()         => request('/credits/topup',        { method: 'POST' }),
   unlockCredits:    ()         => request('/credits/unlock',       { method: 'POST' }),
   generate:         (json)     => request('/ai/generate',          { method: 'POST', json }),
-  // 620 s browser timeout matches the backend rembg ladder (600 s fetch + 10 s socket + 10 s margin).
   removeBackground: (assetId)  => request('/ai/remove-background', { method: 'POST', json: { assetId }, timeoutMs: REMBG_FETCH_TIMEOUT_MS }),
   upscale:          (assetId)  => request('/ai/upscale',           { method: 'POST', json: { assetId } }),
   assets:           (kind = '', page = 1) => request(`/assets?kind=${kind}&page=${page}`),

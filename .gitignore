@@ -1,4 +1,18 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
+
+# Local environment — never commit secrets
 .env
+*.env.local
+*.env.*.local
+
+# Uploaded user files
 backend/uploads/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log

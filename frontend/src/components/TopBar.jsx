@@ -40,14 +40,13 @@ export default function TopBar({ route, config }) {
       {error && <span className="error">{error}</span>}
       <span className="credits" data-testid="credits">{user.credits} credits</span>
       {config.testTopup && <button onClick={topup}>+{config.topupAmount} demo credits</button>}
-      {/* Shown always so users can self-recover from a stuck credit lock */}
       <button
         className="link"
         onClick={unlock}
         disabled={unlocking}
-        title="Clear any stuck in-flight credit locks left by a failed or timed-out request"
+        title="Reset if a previous request got stuck"
       >
-        {unlocking ? 'Unlocking…' : 'Unlock credits'}
+        {unlocking ? 'Unlocking...' : 'Unlock credits'}
       </button>
       <span className="username">{user.name}</span>
       <button onClick={logout}>Log out</button>
